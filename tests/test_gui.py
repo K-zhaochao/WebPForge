@@ -189,7 +189,9 @@ class GuiTests(unittest.TestCase):
             yield lambda: not details.instate(["disabled"])
             details.invoke()
             self.assertIn(str(second), self.info.call_args[0][1])
-            self.assertIn(str(self.out), self.info.call_args[0][1])
+            # Windows temporary roots can use an 8.3 alias. The GUI resolves
+            # custom output directories before creating the target.
+            self.assertIn(str(self.out.resolve()), self.info.call_args[0][1])
             self.button(root, "移除选中").invoke()
             self.assertEqual(tree.item("0", "values")[0], "照片.png")
             self.assertFalse(tree.selection())
