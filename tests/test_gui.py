@@ -113,11 +113,11 @@ class GuiTests(unittest.TestCase):
         with patch.object(tk.Tk, "mainloop", drive), \
                 patch.object(wc, "enable_windows_drop", side_effect=enable_drop), \
                 patch.object(filedialog, "askopenfilenames", return_value=tuple(map(str, self.sources))), \
-                patch.object(messagebox, "showinfo"), \
+                patch.object(messagebox, "showinfo") as info, \
                 patch.object(messagebox, "showwarning") as warning, \
                 patch.object(messagebox, "showerror") as error, \
                 patch.object(messagebox, "askyesno", return_value=True):
-            self.warning, self.error = warning, error
+            self.info, self.warning, self.error = info, warning, error
             self.assertEqual(wc.launch_gui(), 0)
         if errors:
             raise errors[0]
@@ -158,6 +158,43 @@ class GuiTests(unittest.TestCase):
             self.assertTrue(retry.instate(["disabled"]))
             self.assertTrue(all("ok" in tree.item(item, "tags") for item in tree.get_children()))
             self.error.assert_not_called()
+        self.run_gui(scenario)
+
+    def test_duplicate_names_keep_selection_and_reveal_full_paths(self):
+        first, second = self.root / "旅行" / "照片.png", self.root / "工作" / "照片.png"
+        for src in (first, second):
+            src.parent.mkdir()
+            src.write_bytes(self.sources[0].read_bytes())
+        self.sources = [first]
+
+        def scenario(root):
+            self.button(root, "添加图片").invoke()
+            start = self.button(root, "开始转换")
+            yield lambda: not start.instate(["disabled"])
+            tree = self.tree(root)
+            self.assertEqual(tree.item("0", "values")[0], "照片.png")
+            self.drop([str(second)])
+            yield lambda: not start.instate(["disabled"])
+            self.assertEqual(tree.selection(), ("0",))
+            self.assertIn("旅行", tree.item("0", "values")[0])
+            self.assertIn("工作", tree.item("1", "values")[0])
+            tree.selection_set("1")
+            self.custom_output(root, str(self.out))
+            self.check(root, "智能模式").invoke()
+            start.invoke()
+            yield lambda: not start.instate(["disabled"])
+            self.assertEqual(tree.selection(), ("1",))
+            self.assertIn("工作", tree.item("1", "values")[0])
+            details = self.button(root, "文件详情")
+            yield lambda: not details.instate(["disabled"])
+            details.invoke()
+            self.assertIn(str(second), self.info.call_args[0][1])
+            self.assertIn(str(self.out), self.info.call_args[0][1])
+            self.button(root, "移除选中").invoke()
+            self.assertEqual(tree.item("0", "values")[0], "照片.png")
+            self.assertFalse(tree.selection())
+            self.error.assert_not_called()
+
         self.run_gui(scenario)
 
     def test_slow_preview_does_not_block_selection_or_show_old_photo(self):

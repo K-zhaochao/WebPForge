@@ -29,6 +29,7 @@ import tempfile
 import traceback
 import time
 import json
+from collections import Counter
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from contextlib import closing
 from dataclasses import dataclass, field
@@ -840,6 +841,7 @@ def launch_gui() -> int:
     ui_q: "queue.Queue[tuple]" = queue.Queue()
     preview_cache: dict = {}
     row_ids: dict[int, str] = {}
+    repeated_names: set[str] = set()
 
     # ---------- 样式 ----------
     style = ttk.Style()
@@ -924,28 +926,46 @@ def launch_gui() -> int:
         update_outdir_state()
         update_format_state()
 
-    def refresh_list(select_last=False):
-        selected = {tree.item(i, "values")[0] for i in tree.selection()}
+    def render_row(it, insert=False):
+        row = row_ids[id(it)]
+        name = it.src.name
+        if name.casefold() in repeated_names:
+            # Keep the filename visible even when the absolute path is long.
+            name += f"  ·  {it.src.parent.name or it.src.parent}"
+        size = human_size(it.src_size)
+        result = it.message or it.status
+        if it.status == "完成":
+            result = result.replace(f"{size} → ", "完成 · ", 1)
+        elif it.status == "跳过":
+            result = "跳过 · 保留更小或同等大小的原图"
+        elif it.status == "失败":
+            result = f"失败 · {result}"
+        tag = {"完成": "ok", "失败": "fail", "跳过": "skip", "已取消": "skip"}.get(it.status)
+        tags = [tag] if tag else []
+        if int(row) % 2:
+            tags.append("stripe")
+        if insert:
+            tree.insert("", "end", iid=row, values=(name, size, result), tags=tags)
+        else:
+            tree.item(row, values=(name, size, result), tags=tags)
+
+    def refresh_list(select_first=False):
+        old_selection = set(tree.selection())
+        selected = {key for key, row in row_ids.items() if row in old_selection}
         children = tree.get_children()
         if children:
             tree.delete(*children)
         row_ids.clear()
+        counts = Counter(it.src.name.casefold() for it in items)
+        repeated_names.clear()
+        repeated_names.update(name for name, count in counts.items() if count > 1)
         for i, it in enumerate(items):
-            tag = ""
-            if it.status == "完成":
-                tag = "ok"
-            elif it.status == "失败":
-                tag = "fail"
-            elif it.status in ("跳过", "已取消"):
-                tag = "skip"
-            tree.insert("", "end", iid=str(i),
-                        values=(str(it.src), human_size(it.src_size),
-                                (it.message if it.message else it.status)),
-                        tags=(tag,) if tag else ())
             row_ids[id(it)] = str(i)
-            if str(it.src) in selected:
-                tree.selection_add(str(i))
-        if select_last and items and not tree.selection():
+            render_row(it, insert=True)
+        rows = [row_ids[key] for key in selected if key in row_ids]
+        if rows:
+            tree.selection_set(*rows)
+        elif select_first and items:
             tree.selection_set("0")
             tree.focus("0")
             tree.see("0")
@@ -957,19 +977,40 @@ def launch_gui() -> int:
         update_stat()
         schedule_preview()
 
-    def totals():
-        total_src = sum(i.src_size for i in items)
-        done_src = sum(i.src_size for i in items if i.status in ("完成", "跳过") and i.src_size)
-        done_dst = sum((i.dst_size or 0) for i in items if i.status in ("完成", "跳过"))
-        return len(items), total_src, done_src, done_dst
+    def show_details(row=None):
+        if row is None:
+            selected = tree.selection()
+            row = selected[0] if selected else None
+        if not row:
+            return
+        it = items[int(row)]
+        lines = [f"原图　{it.src}"]
+        if it.dst:
+            lines.append(f"输出　{it.dst}")
+        lines.append(f"{it.status}　{it.message}".strip())
+        messagebox.showinfo("文件详情", "\n\n".join(lines), parent=root)
+
+    def copy_paths(event):
+        selected = tree.selection()
+        if selected:
+            root.clipboard_clear()
+            root.clipboard_append("\n".join(str(items[int(row)].src) for row in selected))
+            var_status.set(f"已复制 {len(selected)} 个原图路径")
+        return "break"
 
     def update_stat():
-        n, ts, ds, dd = totals()
-        done = sum(1 for i in items if i.status == "完成")
-        skipped = sum(1 for i in items if i.status == "跳过")
-        cancelled = sum(1 for i in items if i.status == "已取消")
-        fail = sum(1 for i in items if i.status == "失败")
-        txt = f"共 {n} 张 · 已完成 {done}"
+        # Progress events are batched. Count the queue only once per repaint.
+        counts = Counter()
+        ts = ds = dd = 0
+        for it in items:
+            status = it.status
+            counts[status] += 1
+            ts += it.src_size
+            if status in ("完成", "跳过"):
+                ds += it.src_size
+                dd += it.dst_size
+        skipped, cancelled, fail = counts["跳过"], counts["已取消"], counts["失败"]
+        txt = f"共 {len(items)} 张 · 已完成 {counts['完成']}"
         if skipped:
             txt += f" · 跳过 {skipped}"
         if cancelled:
@@ -1010,11 +1051,16 @@ def launch_gui() -> int:
         recursive = var_recursive.get()
         excluded = [Path(var_outdir.get().strip())] if var_outmode.get() == "custom" and var_outdir.get().strip() else []
 
+        existing = tuple(item.src for item in items)
+
         def scan():
             try:
                 found = collect_files(paths, recursive=recursive, should_stop=stop_event.is_set,
                                       exclude_dirs=excluded)
-                ui_q.put(("scanned", found))
+                # Resolving absolute paths can block on network shares.
+                have = {_key(path) for path in existing}
+                new = [it for it in found if _key(it.src) not in have] if have else found
+                ui_q.put(("scanned", new, len(found) - len(new)))
             except Exception:
                 ui_q.put(("error", traceback.format_exc()))
         threading.Thread(target=scan, daemon=True).start()
@@ -1163,6 +1209,7 @@ def launch_gui() -> int:
             return
         sel = tree.selection()
         it = items[int(sel[0])] if sel else None
+        details.state(["!disabled"] if it else ["disabled"])
         if it and it.status == "完成" and it.dst:
             chk_output.state(["!disabled"])
         else:
@@ -1289,12 +1336,15 @@ def launch_gui() -> int:
                 return
             todo = list(items)
         for item in todo:
-            item.status, item.message, item.dst, item.dst_size = "等待", "", "", 0
+            if item.status != "等待":
+                item.status, item.message, item.dst, item.dst_size = "等待", "", "", 0
+                render_row(item)
         # 重试/继续只提交子集，也要保护队列中其余原图及已完成的同名输出。
         queued = {id(it) for it in todo}
         protected = [it.src for it in items if id(it) not in queued]
         protected.extend(Path(it.dst) for it in items if it.dst)
-        refresh_list()
+        update_stat()
+        schedule_preview()
 
         running["flag"] = True
         stop_event.clear()
@@ -1336,12 +1386,7 @@ def launch_gui() -> int:
                 kind = msg[0]
                 if kind == "row":
                     item, done, total = msg[1:]
-                    row_id = row_ids.get(id(item))
-                    if row_id is not None and tree.exists(row_id):
-                        tag = {"完成": "ok", "失败": "fail", "跳过": "skip"}.get(item.status, "")
-                        tree.item(row_id, values=(str(item.src), human_size(item.src_size),
-                                                  item.message or item.status),
-                                  tags=(tag,) if tag else ())
+                    render_row(item)
                     changed = True
                     var_progress.set(done / max(1, total) * 100.0)
                     if not stop_event.is_set():
@@ -1351,13 +1396,12 @@ def launch_gui() -> int:
                     if running["closing"]:
                         finish_close()
                         return
-                    found = msg[1]
-                    have = {_key(item.src) for item in items}
-                    new = [item for item in found if _key(item.src) not in have]
-                    items.extend(new)
-                    refresh_list(select_last=True)
+                    new, duplicates = msg[1:]
+                    if new:
+                        items.extend(new)
+                        refresh_list(select_first=True)
                     prefix = "扫描已停止，" if stop_event.is_set() else ""
-                    var_status.set(f"{prefix}已添加 {len(new)} 张图片，忽略重复 {len(found) - len(new)} 张")
+                    var_status.set(f"{prefix}已添加 {len(new)} 张图片，忽略重复 {duplicates} 张")
                     update_controls()
                     return
                 elif kind == "done":
@@ -1373,10 +1417,11 @@ def launch_gui() -> int:
                                f" · 取消 {res.cancelled} · 耗时 {res.elapsed:.1f}s")
                     var_status.set(summary)
                     if res.cancelled:
-                        refresh_list()
-                    else:
-                        update_stat()
-                        schedule_preview()
+                        for item in items:
+                            if item.status == "已取消":
+                                render_row(item)
+                    update_stat()
+                    schedule_preview()
                     update_controls()
                     if res.errors:
                         detail = "\n".join(f"· {Path(p).name}: {m}" for p, m in res.errors[:12])
@@ -1452,11 +1497,11 @@ def launch_gui() -> int:
     # --- 左: 文件列表 ---
     cols = ("name", "size", "status")
     tree = ttk.Treeview(left, columns=cols, show="headings", selectmode="extended")
-    tree.heading("name", text="文件")
+    tree.heading("name", text="文件名", anchor="w")
     tree.heading("size", text="原始大小")
-    tree.heading("status", text="状态 / 结果")
+    tree.heading("status", text="状态 / 结果", anchor="w")
     tree.column("name", width=290, minwidth=170, anchor="w")
-    tree.column("size", width=90, anchor="e", stretch=False)
+    tree.column("size", width=104, anchor="center", stretch=False)
     tree.column("status", width=240, minwidth=180, anchor="w")
     vsb = ttk.Scrollbar(left, orient="vertical", command=tree.yview)
     hsb = ttk.Scrollbar(left, orient="horizontal", command=tree.xview)
@@ -1464,6 +1509,7 @@ def launch_gui() -> int:
     hsb.pack(side="bottom", fill="x")
     vsb.pack(side="right", fill="y")
     tree.pack(side="left", fill="both", expand=True)
+    tree.tag_configure("stripe", background="#f5f7f1")
     tree.tag_configure("ok", foreground="#137333")
     tree.tag_configure("fail", foreground="#c5221f")
     tree.tag_configure("skip", foreground="#8a6d00")
@@ -1473,6 +1519,11 @@ def launch_gui() -> int:
         empty_queue.configure(text="从「添加图片」或「添加文件夹」开始\n也可按 ⌘ + O 选择图片")
 
     tree.bind("<<TreeviewSelect>>", lambda e: schedule_preview())
+    tree.bind("<Double-Button-1>", lambda e: show_details(tree.identify_row(e.y)))
+    tree.bind("<Return>", lambda e: show_details())
+    tree.bind("<Control-c>", copy_paths)
+    if sys.platform == "darwin":
+        tree.bind("<Command-c>", copy_paths)
 
     # --- 右: 预览 + 设置 ---
     nb = ttk.Notebook(right)
@@ -1496,6 +1547,8 @@ def launch_gui() -> int:
     chk_output = ttk.Checkbutton(preview_actions, text="预览输出", variable=var_show_output,
                                  command=schedule_preview, state="disabled")
     chk_output.pack(side="left")
+    details = ttk.Button(preview_actions, text="文件详情", command=show_details, state="disabled")
+    details.pack(side="left", padx=(8, 0))
     ttk.Button(preview_actions, text="打开输出文件夹", command=open_output_folder).pack(side="right")
     canvas.bind("<Configure>", lambda e: schedule_preview())
 
