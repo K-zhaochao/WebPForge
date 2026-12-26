@@ -6,7 +6,7 @@
 # so non-ASCII characters here would corrupt parsing. Keep all messages English.
 #
 # Usage (in the project folder, from PowerShell):
-#     powershell -ExecutionPolicy Bypass -File .\build_windows.ps1
+#     .\build_windows.ps1
 #
 # Output:
 #     dist\WebPForge.exe              single-file executable, double-click to run
@@ -58,6 +58,7 @@ $Vpy  = Join-Path $Venv "Scripts\python.exe"
 if (-not (Test-Path $Vpy)) {
     Write-Host "[.] Creating virtual environment .venv ..."
     & $Py -m venv $Venv
+    if ($LASTEXITCODE -ne 0) { throw "Unable to create build environment" }
 }
 Write-Host "[.] Installing Pillow and PyInstaller ..."
 & $Vpy -m pip install --quiet --disable-pip-version-check --upgrade pip
@@ -70,13 +71,17 @@ Write-Host "[.] Generating icon ..."
 
 # ---------- 5. build ----------
 Write-Host "[.] Building (first run takes about 1-3 minutes) ..."
-if (Test-Path dist)  { Remove-Item dist  -Recurse -Force }
-if (Test-Path build) { Remove-Item build -Recurse -Force }
+if ($LASTEXITCODE -ne 0) { throw "Icon generation failed" }
 & $Vpy -m PyInstaller --clean --noconfirm --distpath "$PSScriptRoot\dist" --workpath "$PSScriptRoot\build" "$PSScriptRoot\build.spec"
 if ($LASTEXITCODE -ne 0) { Write-Host "[X] PyInstaller failed" -ForegroundColor Red; exit 1 }
 
 $Exe = Join-Path $PSScriptRoot "dist\$AppName.exe"
 if (-not (Test-Path $Exe)) { Write-Host "[X] $Exe was not produced" -ForegroundColor Red; exit 1 }
+$Expected = & $Vpy -c "from webp_converter import APP_VERSION; print(APP_VERSION)"
+$VersionInfo = (Get-Item -LiteralPath $Exe).VersionInfo
+if ($LASTEXITCODE -ne 0 -or $VersionInfo.ProductVersion -ne $Expected -or $VersionInfo.FileVersion -ne $Expected) {
+    throw "Windows file or product version differs from APP_VERSION ($Expected)"
+}
 $sizeMB = [math]::Round((Get-Item $Exe).Length / 1MB, 1)
 Write-Host "[.] Executable: dist\$AppName.exe  ($sizeMB MB)" -ForegroundColor Green
 
@@ -94,8 +99,7 @@ if ($p.ExitCode -eq 0) {
 if (-not $SkipZip) {
     Write-Host "[.] Creating release archive ..."
     $Rel = Join-Path $PSScriptRoot "release"
-    if (Test-Path $Rel) { Remove-Item $Rel -Recurse -Force }
-    $Stage = Join-Path $Rel "$AppName-Windows"
+    $Stage = Join-Path $Rel ([Guid]::NewGuid().ToString())
     New-Item -ItemType Directory -Path $Stage -Force | Out-Null
 
     Copy-Item $Exe $Stage
@@ -106,11 +110,12 @@ if (-not $SkipZip) {
 
     $zip = Join-Path $Rel "$AppName-Windows.zip"
     Compress-Archive -Path "$Stage\*" -DestinationPath $zip -Force
+    Remove-Item -LiteralPath $Stage -Recurse -Force
     Write-Host "[.] Archive: release\$AppName-Windows.zip" -ForegroundColor Green
 }
 
-if (-not $KeepBuildDir -and (Test-Path build)) {
-    Remove-Item build -Recurse -Force -ErrorAction SilentlyContinue
+if (-not $KeepBuildDir -and (Test-Path "build\build")) {
+    Remove-Item -LiteralPath "build\build" -Recurse -Force -ErrorAction SilentlyContinue
 }
 
 Write-Host ""

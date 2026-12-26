@@ -10,6 +10,9 @@ import tempfile
 import unittest
 import zipfile
 
+from tools.release_assets import verify_checksums
+from tools.verify_release import verify_web
+
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -87,6 +90,11 @@ class SiteTests(unittest.TestCase):
         release = json.loads((directory / "release-manifest.json").read_text())
         self.assertEqual(release["tag"], "v1.1.0")
         self.assertEqual(release["intel"]["bytes"], len(b"test-package"))
+        verify_checksums(directory, release["tag"])
+        verify_web(directory / "WebPForge-1.1.0-Web.zip", release)
+        release["intel"]["bytes"] += 1
+        with self.assertRaisesRegex(ValueError, "embedded sizes"):
+            verify_web(directory / "WebPForge-1.1.0-Web.zip", release)
         for line in (directory / "SHA256SUMS.txt").read_text().splitlines():
             expected, name = line.split("  ", 1)
             self.assertEqual(hashlib.sha256((directory / name).read_bytes()).hexdigest(), expected)

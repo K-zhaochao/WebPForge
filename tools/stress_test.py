@@ -1,20 +1,18 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """并发安全压力测试: 大量同名不同后缀的源文件必须各自得到唯一输出, 零失败。"""
-import sys, shutil, random
+import sys
 from pathlib import Path
-from concurrent.futures import ThreadPoolExecutor
 from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import webp_converter as wc  # noqa: E402
 
 root = Path(sys.argv[1] if len(sys.argv) > 1 else "_stress")
-if root.exists():
-    shutil.rmtree(root)
-root.mkdir(parents=True)
+if root.is_symlink() or (root.exists() and (not root.is_dir() or any(root.iterdir()))):
+    sys.exit(f"请使用新的或空的测试目录，未修改 {root}")
+root.mkdir(parents=True, exist_ok=True)
 
-random.seed(11)
 # 构造极端冲突场景: 同一个 stem, 多种扩展名 -> 全部映射到同一个 .webp 目标名
 stems = [f"same_name_{i}" for i in range(12)]
 exts = [".png", ".jpg", ".bmp", ".tif", ".gif", ".webp"]
@@ -63,7 +61,8 @@ print("编号缺口:", gaps if gaps else "无")
 bad = []
 for p in out:
     try:
-        im = Image.open(p); im.load()
+        with Image.open(p) as im:
+            im.load()
     except Exception as e:
         bad.append((p.name, str(e)))
 print(f"损坏输出: {len(bad)}")

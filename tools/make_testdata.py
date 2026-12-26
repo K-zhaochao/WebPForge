@@ -1,17 +1,14 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """真实环境下生成一组测试图片(含中文名/透明/动画/超大图/损坏文件)。"""
-import os, sys, random
+import sys
 from pathlib import Path
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw
 
 root = Path(sys.argv[1] if len(sys.argv) > 1 else "_testdata")
-if root.exists():
-    import shutil
-    shutil.rmtree(root)
+if root.is_symlink() or (root.exists() and (not root.is_dir() or any(root.iterdir()))):
+    sys.exit(f"请使用新的或空的测试目录，未修改 {root}")
 (root / "子文件夹" / "更深的目录").mkdir(parents=True, exist_ok=True)
-
-random.seed(7)
 
 def gradient(w, h, seed=0):
     im = Image.new("RGB", (w, h))
@@ -47,7 +44,6 @@ gradient(320, 240, 3).save(root / "bitmap.bmp")
 frames = [gradient(200, 150, i) for i in range(4)]
 frames[0].save(root / "anim.gif", save_all=True, append_images=frames[1:], duration=120, loop=0)
 # 7. 带 EXIF 方向标记的 JPEG (orientation=6 表示需旋转 90°)
-from PIL import Image as I
 rot = gradient(400, 300, 5)
 ex = rot.getexif()
 ex[0x0112] = 6

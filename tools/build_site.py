@@ -19,11 +19,15 @@ import shutil
 import urllib.parse
 import urllib.request
 
+if __package__:
+    from .release_assets import REPOSITORY, release_from_directory, release_from_github, validate_release
+else:
+    from release_assets import REPOSITORY, release_from_directory, release_from_github, validate_release
+
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT / "site"
 OUTPUT = ROOT / "_site"
 SITE_URL = "https://webp.royi.net/"
-REPOSITORY = "K-zhaochao/WebPForge"
 
 
 def is_within(path, parent):
@@ -66,42 +70,7 @@ def refresh_release():
     )
     with urllib.request.urlopen(request, timeout=30) as response:
         release = json.load(response)
-    assets = release["assets"]
-    result = {"tag": release["tag_name"], "url": release["html_url"]}
-    for platform, suffix in (("windows", "-Windows-x64.zip"), ("macos", "-macOS-ARM64.zip")):
-        matches = [asset for asset in assets if asset["name"].endswith(suffix)]
-        if len(matches) != 1:
-            raise ValueError(f"Latest release has no unambiguous {platform} package")
-        asset = matches[0]
-        result[platform] = {"url": asset["browser_download_url"], "bytes": asset["size"]}
-    for platform, suffix in (("intel", "-macOS-Intel.zip"), ("web", "-Web.zip")):
-        matches = [asset for asset in assets if asset["name"].endswith(suffix)]
-        if len(matches) == 1:
-            asset = matches[0]
-            result[platform] = {"url": asset["browser_download_url"], "bytes": asset["size"]}
-    return result
-
-
-def validate_release(release):
-    prefix = f"https://github.com/{REPOSITORY}/releases/"
-    if not release["url"].startswith(prefix + "tag/"):
-        raise ValueError("Unexpected release URL")
-    for platform in ("windows", "macos", *(key for key in ("intel", "web") if key in release)):
-        if not release[platform]["url"].startswith(prefix + "download/"):
-            raise ValueError(f"Unexpected {platform} asset URL")
-        if not isinstance(release[platform]["bytes"], int) or release[platform]["bytes"] <= 0:
-            raise ValueError(f"Invalid {platform} asset size")
-
-
-def release_from_directory(directory, tag):
-    if not re.fullmatch(r"v\d+\.\d+\.\d+", tag or ""):
-        raise ValueError("A stable vX.Y.Z release tag is required")
-    release = {"tag": tag, "url": f"https://github.com/{REPOSITORY}/releases/tag/{tag}"}
-    for platform, suffix in (("windows", "Windows-x64"), ("macos", "macOS-ARM64"), ("intel", "macOS-Intel")):
-        asset = Path(directory) / f"WebPForge-{tag[1:]}-{suffix}.zip"
-        release[platform] = {"url": f"https://github.com/{REPOSITORY}/releases/download/{tag}/{asset.name}",
-                             "bytes": asset.stat().st_size}
-    return release
+    return release_from_github(release)
 
 
 def validate_site(html):
@@ -157,7 +126,7 @@ def main():
     release = (release_from_directory(args.release_dir, args.release_tag) if args.release_dir
                else refresh_release() if args.refresh_release
                else json.loads((SOURCE / "release.json").read_text(encoding="utf-8")))
-    validate_release(release)
+    validate_release(release, include_web=not args.release_dir)
     fingerprint = hashlib.sha256(json.dumps(release, sort_keys=True).encode())
     # The chosen release is already represented above. A snapshot-only commit
     # after publishing must not cause a second, identical PWA update.
@@ -177,8 +146,8 @@ def main():
         "MACOS_URL": release["macos"]["url"],
         "WINDOWS_SIZE": f"{release['windows']['bytes'] / 1_000_000:.1f} MB",
         "MACOS_SIZE": f"{release['macos']['bytes'] / 1_000_000:.1f} MB",
-        "INTEL_URL": release.get("intel", {}).get("url", release["url"]),
-        "INTEL_LABEL": "下载 Intel 版" if "intel" in release else "查看 Intel 版本",
+        "INTEL_URL": release["intel"]["url"],
+        "INTEL_LABEL": "下载 Intel 版",
         "WEB_URL": release.get("web", {}).get("url", release["url"]),
     }
     html = (SOURCE / "index.html").read_text(encoding="utf-8")

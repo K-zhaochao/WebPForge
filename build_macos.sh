@@ -18,18 +18,6 @@ cd "$(dirname "$0")"
 ROOT="$(pwd)"
 APP_NAME="WebPForge"
 
-# 版本号: 优先取 git tag(如 v1.2.0 -> 1.2.0), 否则用默认值
-GIT_TAG="$(git describe --tags --exact-match 2>/dev/null || true)"
-if [ -n "$GIT_TAG" ]; then
-    APP_VERSION="${GIT_TAG#v}"
-else
-    APP_VERSION="$(python3 -c 'import ast; from pathlib import Path; m=ast.parse(Path("webp_converter.py").read_text()); print(next(n.value.value for n in m.body if isinstance(n, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "APP_VERSION" for t in n.targets)))')"
-fi
-
-echo "=============================================="
-echo " 打包 $APP_NAME v$APP_VERSION (macOS)"
-echo "=============================================="
-
 # ---------- 1. 找 Python ----------
 PY="${WEBPFORGE_PYTHON:-}"
 if [ -z "$PY" ]; then
@@ -42,7 +30,9 @@ if [ -z "$PY" ]; then
     echo "  请先安装 Python 3.10+ :  https://www.python.org/downloads/macos/"
     exit 1
 fi
-echo "· 使用 Python: $($PY --version 2>&1)  ($(command -v "$PY"))"
+echo "· 使用 Python: $("$PY" --version 2>&1)  ($(command -v "$PY"))"
+APP_VERSION="$("$PY" -c 'from webp_converter import APP_VERSION; print(APP_VERSION)')"
+echo "· 打包 $APP_NAME v$APP_VERSION (macOS)"
 
 # ---------- 2. 检查 tkinter(Python 官方安装包自带) ----------
 if ! "$PY" -c "import tkinter" >/dev/null 2>&1; then
@@ -68,7 +58,7 @@ echo "· 安装 Pillow 与 PyInstaller ..."
 echo "· 生成图标 ..."
 "$VPY" tools/make_icon.py assets
 if command -v iconutil >/dev/null 2>&1; then
-    rm -rf assets/icon.icns
+    rm -f assets/icon.icns
     iconutil -c icns assets/icon.iconset -o assets/icon.icns
     echo "  → assets/icon.icns"
 else
@@ -77,7 +67,6 @@ fi
 
 # ---------- 5. 打包 ----------
 echo "· 正在打包(首次约需 1-3 分钟) ..."
-rm -rf build dist
 "$VPY" -m PyInstaller --clean --noconfirm \
     --distpath "$ROOT/dist" --workpath "$ROOT/build" "$ROOT/build.spec"
 
@@ -129,6 +118,12 @@ if command -v codesign >/dev/null 2>&1; then
         echo "· 已做临时签名(ad-hoc)" || echo "  ! 临时签名失败(不影响本机使用)"
 fi
 
+# Test the executable inside the completed bundle, including bundled Pillow and Tk.
+echo "· 检查打包后的应用 ..."
+rm -f "$ROOT/dist/WebPForge_selftest.txt"
+"$APP/Contents/MacOS/$APP_NAME" --selftest "$ROOT/dist/WebPForge_selftest.txt"
+grep -q '全部通过' "$ROOT/dist/WebPForge_selftest.txt"
+
 # ---------- 8. 打包成 dmg(可选) ----------
 if command -v hdiutil >/dev/null 2>&1; then
     echo "· 生成 dmg ..."
@@ -145,7 +140,4 @@ echo "  应用    : dist/$APP_NAME.app    (双击运行)"
 [ -f "$BIN" ] && echo "  可执行  : dist/$APP_NAME"
 [ -f "dist/$APP_NAME.dmg" ] && echo "  安装镜像: dist/$APP_NAME.dmg"
 echo ""
-echo "提示: 若双击提示「无法打开, 因为 Apple 无法检查是否包含恶意软件」,"
-echo "      请右键点击 App → 选择「打开」→ 再点「打开」即可;"
-echo "      或在终端执行: xattr -cr \"dist/$APP_NAME.app\""
-echo ""
+echo "提示: 本地构建没有经过 Apple 公证。请核对来源和版本，遵循 macOS 的安全提示。"
