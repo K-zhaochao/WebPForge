@@ -199,7 +199,9 @@ def main():
         args.screenshots.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as temp, serve(args.site) as (url, stop), sync_playwright() as pw:
         runtime = getattr(pw, args.browser)
-        path = shutil.which("chromium") if args.browser == "chromium" else runtime.executable_path
+        path = runtime.executable_path
+        if args.browser == "chromium":
+            path = shutil.which("google-chrome") or shutil.which("chromium") or path
         browser = runtime.launch(executable_path=path, headless=True)
         try:
             test_site(browser, url, Path(temp), args.screenshots, stop)
