@@ -69,6 +69,8 @@ OUT_FORMATS = {
     "AVIF (.avif)": ("avif", ".avif"),
 }
 
+WEBP_METHODS = {"快速": 2, "均衡": 4, "高压缩率": 6}
+
 # 体积单位
 _UNITS = ("B", "KB", "MB", "GB")
 
@@ -567,15 +569,29 @@ def load_preview(path: Path, bounds=(1000, 1000)):
         original.draft("RGB", bounds)
         thumb = ImageOps.exif_transpose(original)
         try:
-            thumb.thumbnail(bounds, Image.LANCZOS)
             if thumb.mode not in ("RGB", "RGBA", "L") or "transparency" in thumb.info:
                 converted = thumb.convert("RGBA")
                 thumb.close()
                 thumb = converted
+            thumb.thumbnail(bounds, Image.LANCZOS)
             return thumb, size
         except Exception:
             thumb.close()
             raise
+
+
+def _read_preview(path, previous_key):
+    """Only the worker touches the filesystem. Tk owns the returned thumbnail."""
+    stat = path.stat()
+    key = (_key(path), stat.st_mtime_ns, stat.st_size)
+    return key, None if key == previous_key else load_preview(path)
+
+
+def _discard_preview(future):
+    if not future.cancelled() and future.exception() is None:
+        _, result = future.result()
+        if result is not None:
+            result[0].close()
 
 
 def run_batch(items: list[Item], opts: Options, out_root: Path | None,
@@ -690,6 +706,8 @@ def enable_windows_drop(tk_root, callback) -> bool:
         shell32.DragQueryFileW.argtypes = [wintypes.HANDLE, ctypes.c_uint,
                                            wintypes.LPWSTR, ctypes.c_uint]
         shell32.DragFinish.argtypes = [wintypes.HANDLE]
+        shell32.DragAcceptFiles.argtypes = [wintypes.HWND, wintypes.BOOL]
+        shell32.DragAcceptFiles.restype = None
 
         tk_root.update_idletasks()
         hwnd = user32.GetAncestor(tk_root.winfo_id(), 2) or tk_root.winfo_id()  # GA_ROOT
@@ -781,7 +799,7 @@ def enable_dpi_awareness() -> None:
 
 def launch_gui() -> int:
     import tkinter as tk
-    from tkinter import ttk, filedialog, messagebox
+    from tkinter import ttk, filedialog, messagebox, font
 
     enable_dpi_awareness()
 
@@ -792,12 +810,17 @@ def launch_gui() -> int:
 
     root = tk.Tk()
     root.title(f"{APP_TITLE}  v{APP_VERSION}")
-    root.geometry("1120x760")
+    width = max(940, min(1160, root.winfo_screenwidth() - 40))
+    height = max(620, min(780, root.winfo_screenheight() - 100))
+    root.geometry(f"{width}x{height}")
     root.minsize(940, 620)
 
     # ---------- 状态变量 ----------
     var_quality = tk.IntVar(value=80)
     var_lossless = tk.BooleanVar(value=False)
+    var_strip = tk.BooleanVar(value=False)
+    var_method = tk.StringVar(value="高压缩率")
+    var_show_output = tk.BooleanVar(value=False)
     var_fmt = tk.StringVar(value="WebP (.webp)")
     var_outmode = tk.StringVar(value="same")     # same | custom
     var_outdir = tk.StringVar(value="")
@@ -820,19 +843,31 @@ def launch_gui() -> int:
 
     # ---------- 样式 ----------
     style = ttk.Style()
-    try:
-        style.theme_use("vista" if sys.platform.startswith("win") else "clam")
-    except Exception:
-        try:
-            style.theme_use("clam")
-        except Exception:
-            pass
-    base_font = ("Microsoft YaHei UI", 10) if sys.platform.startswith("win") else ("PingFang SC", 12)
-    try:
-        root.option_add("*Font", base_font)
-    except Exception:
-        pass
-
+    if "clam" in style.theme_names():
+        style.theme_use("clam")
+    base_font = {"win32": ("Microsoft YaHei UI", 10), "darwin": ("PingFang SC", 12)}.get(
+        sys.platform, ("Noto Sans CJK SC", 10))
+    bold_font = (*base_font, "bold")
+    paper, ink, lime, line_color = "#f5f6f1", "#263226", "#d4ed70", "#d4dacd"
+    root.configure(background=paper)
+    root.option_add("*Font", base_font)
+    style.configure(".", font=base_font, background=paper, foreground=ink,
+                    bordercolor=line_color, lightcolor=paper, darkcolor=line_color)
+    style.configure("TButton", padding=(9, 6), background="#ffffff", width=0)
+    style.map("TButton", background=[("pressed", "#dfe8cf"), ("active", "#ebf2de")])
+    style.configure("Primary.TButton", background=lime, font=bold_font, padding=(18, 6))
+    style.map("Primary.TButton", background=[("disabled", line_color), ("pressed", "#b5d44d"),
+                                            ("active", "#c4e65d")])
+    style.configure("TLabelframe.Label", font=bold_font)
+    style.configure("TNotebook.Tab", padding=(18, 6), background=paper)
+    style.map("TNotebook.Tab", background=[("selected", "#ffffff")])
+    style.configure("Treeview", background="#ffffff", fieldbackground="#ffffff",
+                    rowheight=font.Font(root, font=base_font).metrics("linespace") + 12)
+    style.configure("Treeview.Heading", font=bold_font, background="#e9ede3", padding=(6, 7))
+    style.map("Treeview", background=[("selected", "#34432d")],
+              foreground=[("selected", "#ffffff")])
+    style.configure("Horizontal.TProgressbar", background="#799a2a", troughcolor="#e1e6da",
+                    borderwidth=0, thickness=6)
 
     # ---------- 布局辅助 ----------
     def make_btn(parent, text, cmd, width=None):
@@ -862,11 +897,13 @@ def launch_gui() -> int:
         return running["flag"] or running["scanning"]
 
     def update_format_state():
-        supports_lossless = OUT_FORMATS[var_fmt.get()][0] in ("webp", "png")
+        fmt = OUT_FORMATS[var_fmt.get()][0]
+        supports_lossless = fmt in ("webp", "png")
         if not supports_lossless:
             var_lossless.set(False)
         chk_lossless.state(["!disabled"] if supports_lossless and not is_busy() else ["disabled"])
         scale.state(["disabled"] if is_busy() or var_lossless.get() else ["!disabled"])
+        cmb_method.state(["!disabled"] if fmt == "webp" and not is_busy() else ["disabled"])
 
     def update_controls():
         busy = is_busy()
@@ -908,8 +945,15 @@ def launch_gui() -> int:
             row_ids[id(it)] = str(i)
             if str(it.src) in selected:
                 tree.selection_add(str(i))
-        if select_last and items:
-            tree.see(str(len(items) - 1))
+        if select_last and items and not tree.selection():
+            tree.selection_set("0")
+            tree.focus("0")
+            tree.see("0")
+        if items:
+            empty_queue.place_forget()
+        else:
+            empty_queue.place(relx=0.5, rely=0.5, anchor="center")
+            var_progress.set(0)
         update_stat()
         schedule_preview()
 
@@ -933,8 +977,8 @@ def launch_gui() -> int:
         if fail:
             txt += f" · 失败 {fail}"
         if ds:
-            save = (1 - dd / ds) * 100.0 if ds else 0
-            txt += f" · {human_size(ds)} → {human_size(dd)} (省 {save:.0f}%)"
+            change = (dd / ds - 1) * 100.0
+            txt += f" · {human_size(ds)} → {human_size(dd)} ({change:+.0f}%)"
         elif ts:
             txt += f" · 合计 {human_size(ts)}"
         lbl_stat.configure(text=txt)
@@ -984,6 +1028,7 @@ def launch_gui() -> int:
             if 0 <= i < len(items):
                 items.pop(i)
         refresh_list()
+        update_controls()
         var_status.set(f"已移除 {len(sel)} 项")
 
     def clear_all():
@@ -993,6 +1038,7 @@ def launch_gui() -> int:
             return
         items.clear()
         refresh_list()
+        update_controls()
         var_status.set("列表已清空")
 
     def pick_outdir():
@@ -1072,15 +1118,16 @@ def launch_gui() -> int:
                                 f"{APP_NAME} v{APP_VERSION}\n\n{REPO_URL}")
 
     # ---- 预览 ----
-    prev_job = {"id": None}
+    preview_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="preview")
+    prev_job = {"id": None, "poll": None, "future": None, "version": 0}
 
     def schedule_preview():
+        if running["closing"]:
+            return
+        prev_job["version"] += 1
         if prev_job["id"]:
-            try:
-                root.after_cancel(prev_job["id"])
-            except Exception:
-                pass
-        prev_job["id"] = root.after(120, do_preview)
+            root.after_cancel(prev_job["id"])
+        prev_job["id"] = root.after(100, do_preview)
 
     def clear_preview():
         canvas.delete("all")
@@ -1089,42 +1136,76 @@ def launch_gui() -> int:
             cached.close()
         preview_cache.clear()
 
+    def draw_preview(it, path, key, loaded):
+        if loaded is not None:
+            clear_preview()
+            thumbnail, size = loaded
+            preview_cache.update(key=key, thumbnail=thumbnail, size=size)
+        canvas.delete("all")
+        cw = max(canvas.winfo_width() - 20, 1)
+        ch = max(canvas.winfo_height() - 20, 1)
+        with preview_cache["thumbnail"].copy() as thumb:
+            thumb.thumbnail((cw, ch), Image.LANCZOS)
+            canvas_img = ImageTk.PhotoImage(thumb, master=root)
+        preview_cache["img"] = canvas_img
+        canvas.create_image(canvas.winfo_width() // 2, canvas.winfo_height() // 2,
+                            image=canvas_img, anchor="center")
+        w0, h0 = preview_cache["size"]
+        label = "输出" if var_show_output.get() else "原图"
+        info = f"{label} · {path.name}\n{w0} × {h0} px　{human_size(key[2])}"
+        if not var_show_output.get() and it.status == "完成" and it.dst:
+            info += f"\n输出 {human_size(it.dst_size)} · {Path(it.dst).name}"
+        lbl_prev_info.configure(text=info)
+
     def do_preview():
         prev_job["id"] = None
         if running["closing"] or Image is None or ImageTk is None:
             return
         sel = tree.selection()
-        canvas.delete("all")
-        if not sel:
+        it = items[int(sel[0])] if sel else None
+        if it and it.status == "完成" and it.dst:
+            chk_output.state(["!disabled"])
+        else:
+            var_show_output.set(False)
+            chk_output.state(["disabled"])
+        if it is None:
             clear_preview()
             lbl_prev_info.configure(text="选中左侧图片即可预览")
+            canvas.create_text(canvas.winfo_width() // 2, canvas.winfo_height() // 2,
+                               text="WebPForge", fill="#d4ed70", font=(base_font[0], 20, "bold"))
             return
-        try:
-            it = items[int(sel[0])]
-            stat = it.src.stat()
-            key = (_key(it.src), stat.st_mtime_ns, stat.st_size)
-            if preview_cache.get("key") != key:
-                clear_preview()
-                thumbnail, size = load_preview(it.src)
-                preview_cache.update(key=key, thumbnail=thumbnail, size=size)
-            cw = max(canvas.winfo_width() - 20, 1)
-            ch = max(canvas.winfo_height() - 20, 1)
-            with preview_cache["thumbnail"].copy() as thumb:
-                thumb.thumbnail((cw, ch), Image.LANCZOS)
-                canvas_img = ImageTk.PhotoImage(thumb, master=root)
-            preview_cache["img"] = canvas_img
-            canvas.create_image(canvas.winfo_width() // 2, canvas.winfo_height() // 2,
-                                image=canvas_img, anchor="center")
-            w0, h0 = preview_cache["size"]
-            actual = f"\n输出 {human_size(it.dst_size)} · {Path(it.dst).name}" if it.status == "完成" and it.dst else ""
-            lbl_prev_info.configure(
-                text=f"{it.src.name}\n尺寸 {w0}×{h0}　原始大小 {human_size(stat.st_size)}{actual}")
-        except Exception as exc:
+        # Never queue one decode per click. A slow decode may finish, then
+        # only the newest request starts. No Tk objects enter a worker thread.
+        if prev_job["future"] is not None:
+            prev_job["id"] = root.after(30, do_preview)
+            return
+        path = Path(it.dst) if var_show_output.get() else it.src
+        version = prev_job["version"]
+        if preview_cache.get("path") != path:
             clear_preview()
-            lbl_prev_info.configure(text="此文件无法预览；其他图片仍可继续转换")
-            canvas.create_text(10, 10, anchor="nw", fill="#ffb4b4",
-                               width=max(canvas.winfo_width() - 20, 100),
-                               text=f"无法预览:\n{exc}")
+            lbl_prev_info.configure(text=f"正在读取 {path.name}…")
+        future = preview_pool.submit(_read_preview, path, preview_cache.get("key"))
+        prev_job["future"] = future
+
+        def poll():
+            if not future.done():
+                prev_job["poll"] = root.after(25, poll)
+                return
+            prev_job["poll"] = prev_job["future"] = None
+            if running["closing"] or version != prev_job["version"]:
+                _discard_preview(future)
+                return
+            try:
+                key, loaded = future.result()
+                draw_preview(it, path, key, loaded)
+                preview_cache["path"] = path
+            except Exception as exc:
+                clear_preview()
+                lbl_prev_info.configure(text="此文件无法预览，其他图片仍可继续转换")
+                canvas.create_text(12, 12, anchor="nw", fill="#ffb4b4",
+                                   width=max(canvas.winfo_width() - 24, 100),
+                                   text=f"无法预览\n{exc}")
+        poll()
 
     def open_output_folder():
         selected = tree.selection()
@@ -1165,8 +1246,10 @@ def launch_gui() -> int:
             keep_structure=bool(var_keep.get()),
             overwrite=bool(var_overwrite.get()),
             flatten=bool(var_flatten.get()),
-            bg=var_bg.get() or "#ffffff",
+            bg=var_bg.get().strip() or "#ffffff",
             max_edge=me,
+            strip_metadata=var_strip.get(),
+            webp_method=WEBP_METHODS[var_method.get()],
             also_smaller_only=bool(var_smaller_only.get()),
             recursive=bool(var_recursive.get()),
         )
@@ -1234,9 +1317,13 @@ def launch_gui() -> int:
         pump()
 
     def finish_close():
-        if prev_job["id"]:
-            root.after_cancel(prev_job["id"])
-            prev_job["id"] = None
+        running["closing"] = True
+        for job in ("id", "poll"):
+            if prev_job[job]:
+                root.after_cancel(prev_job[job])
+        if prev_job["future"]:
+            prev_job["future"].add_done_callback(_discard_preview)
+        preview_pool.shutdown(wait=False)
         clear_preview()
         root.destroy()
 
@@ -1285,7 +1372,11 @@ def launch_gui() -> int:
                     summary = (f"{verb} · 成功 {res.ok} · 跳过 {res.skipped} · 失败 {res.failed}"
                                f" · 取消 {res.cancelled} · 耗时 {res.elapsed:.1f}s")
                     var_status.set(summary)
-                    refresh_list()
+                    if res.cancelled:
+                        refresh_list()
+                    else:
+                        update_stat()
+                        schedule_preview()
                     update_controls()
                     if res.errors:
                         detail = "\n".join(f"· {Path(p).name}: {m}" for p, m in res.errors[:12])
@@ -1334,19 +1425,19 @@ def launch_gui() -> int:
     bar = ttk.Frame(outer)
     bar.pack(fill="x", pady=(0, 8))
 
-    btn_add_files = make_btn(bar, "➕ 添加图片", lambda: add_files())
-    btn_add_dir = make_btn(bar, "📁 添加文件夹", lambda: add_dir())
-    btn_remove = make_btn(bar, "➖ 移除选中", lambda: remove_selected())
-    btn_clear = make_btn(bar, "🗑 清空列表", lambda: clear_all())
+    btn_add_files = make_btn(bar, "＋ 添加图片", add_files)
+    btn_add_dir = make_btn(bar, "添加文件夹", add_dir)
+    btn_remove = make_btn(bar, "移除选中", remove_selected)
+    btn_clear = make_btn(bar, "清空列表", clear_all)
 
-    btn_run = ttk.Button(bar, text="▶  开始转换", command=lambda: start())
+    btn_run = ttk.Button(bar, text="开始转换", command=start, style="Primary.TButton")
     btn_run.pack(side="right", padx=(6, 0))
-    btn_stop = ttk.Button(bar, text="■ 停止", command=lambda: stop(), state="disabled")
+    btn_stop = ttk.Button(bar, text="停止", command=stop, state="disabled")
     btn_stop.pack(side="right")
     btn_retry = ttk.Button(bar, text="重试失败", command=lambda: start(retry_failed=True), state="disabled")
     btn_retry.pack(side="right", padx=(0, 6))
     # 开源仓库入口
-    btn_about = ttk.Button(bar, text="⭐ 关于 / 项目主页", command=lambda: show_about_safe())
+    btn_about = ttk.Button(bar, text="关于", command=show_about_safe)
     btn_about.pack(side="right", padx=(0, 6))
 
     # 主体: 左列表 + 右设置
@@ -1364,16 +1455,22 @@ def launch_gui() -> int:
     tree.heading("name", text="文件")
     tree.heading("size", text="原始大小")
     tree.heading("status", text="状态 / 结果")
-    tree.column("name", width=330, anchor="w")
+    tree.column("name", width=290, minwidth=170, anchor="w")
     tree.column("size", width=90, anchor="e", stretch=False)
-    tree.column("status", width=260, anchor="w")
+    tree.column("status", width=240, minwidth=180, anchor="w")
     vsb = ttk.Scrollbar(left, orient="vertical", command=tree.yview)
-    tree.configure(yscrollcommand=vsb.set)
-    tree.pack(side="left", fill="both", expand=True)
+    hsb = ttk.Scrollbar(left, orient="horizontal", command=tree.xview)
+    tree.configure(yscrollcommand=vsb.set, xscrollcommand=hsb.set)
+    hsb.pack(side="bottom", fill="x")
     vsb.pack(side="right", fill="y")
+    tree.pack(side="left", fill="both", expand=True)
     tree.tag_configure("ok", foreground="#137333")
     tree.tag_configure("fail", foreground="#c5221f")
     tree.tag_configure("skip", foreground="#8a6d00")
+    empty_queue = tk.Label(tree, text="从「添加图片」或「添加文件夹」开始\n也可按 Ctrl + O 选择图片",
+                           background="#ffffff", foreground="#65745c", justify="center", pady=10)
+    if sys.platform == "darwin":
+        empty_queue.configure(text="从「添加图片」或「添加文件夹」开始\n也可按 ⌘ + O 选择图片")
 
     tree.bind("<<TreeviewSelect>>", lambda e: schedule_preview())
 
@@ -1382,30 +1479,67 @@ def launch_gui() -> int:
     nb.pack(fill="both", expand=True)
 
     tab_prev = ttk.Frame(nb, padding=10)
-    tab_set = ttk.Frame(nb, padding=10)
+    settings_page = ttk.Frame(nb)
     nb.add(tab_prev, text="预览")
-    nb.add(tab_set, text="设置")
+    nb.add(settings_page, text="设置")
 
     # 预览页
     prev_wrap = ttk.Frame(tab_prev)
     prev_wrap.pack(fill="both", expand=True)
-    canvas = tk.Canvas(prev_wrap, background="#2b2b2b", highlightthickness=0)
+    canvas = tk.Canvas(prev_wrap, width=340, height=190, background="#242b22", highlightthickness=0)
     canvas.pack(fill="both", expand=True)
-    lbl_prev_info = ttk.Label(tab_prev, text="选中左侧图片即可预览", justify="left", anchor="w")
+    lbl_prev_info = ttk.Label(tab_prev, text="选中左侧图片即可预览", justify="left", anchor="w",
+                              wraplength=330)
     lbl_prev_info.pack(fill="x", pady=(8, 0))
-    ttk.Button(tab_prev, text="打开输出文件夹", command=open_output_folder).pack(anchor="w", pady=(6, 0))
+    preview_actions = ttk.Frame(tab_prev)
+    preview_actions.pack(fill="x", pady=(8, 0))
+    chk_output = ttk.Checkbutton(preview_actions, text="预览输出", variable=var_show_output,
+                                 command=schedule_preview, state="disabled")
+    chk_output.pack(side="left")
+    ttk.Button(preview_actions, text="打开输出文件夹", command=open_output_folder).pack(side="right")
     canvas.bind("<Configure>", lambda e: schedule_preview())
 
-    # 设置页
+    # 设置页可滚动，低分辨率或高 DPI 时仍能访问所有选项。
+    pane = tk.Canvas(settings_page, width=398, height=220, highlightthickness=0, background=paper)
+    scroll = ttk.Scrollbar(settings_page, orient="vertical", command=pane.yview)
+    pane.configure(yscrollcommand=scroll.set)
+    scroll.pack(side="right", fill="y")
+    pane.pack(side="left", fill="both", expand=True)
+    tab_set = ttk.Frame(pane, padding=10)
+    window = pane.create_window(0, 0, window=tab_set, anchor="nw")
+    pane.bind("<Configure>", lambda e: pane.itemconfigure(window, width=e.width))
+    tab_set.bind("<Configure>", lambda e: pane.configure(scrollregion=pane.bbox("all")))
+
+    def scroll_settings(event):
+        if tab_set.winfo_reqheight() <= pane.winfo_height():
+            return "break"
+        up = event.num == 4 if event.num in (4, 5) else event.delta > 0
+        pane.yview_scroll(-1 if up else 1, "units")
+        return "break"
+
+    def reveal_setting(event):
+        widget = event.widget
+        y = widget.winfo_rooty() - pane.winfo_rooty()
+        overflow = y + widget.winfo_height() - pane.winfo_height()
+        if y < 0 or overflow > 0:
+            offset = y - 8 if y < 0 else overflow + 8
+            pane.yview_moveto((pane.canvasy(0) + offset) / max(1, tab_set.winfo_height()))
+
     f1 = section(tab_set, "输出格式与质量")
     row = ttk.Frame(f1); row.pack(fill="x")
-    ttk.Label(row, text="格式", width=10).pack(side="left")
+    ttk.Label(row, text="格式", width=11).pack(side="left")
     cmb_fmt = ttk.Combobox(row, textvariable=var_fmt, values=list(OUT_FORMATS.keys()),
                            state="readonly", width=18)
-    cmb_fmt.pack(side="left")
+    cmb_fmt.pack(side="left", fill="x", expand=True)
     cmb_fmt.bind("<<ComboboxSelected>>", lambda e: update_format_state())
+    method_row = ttk.Frame(f1)
+    method_row.pack(fill="x", pady=(8, 0))
+    ttk.Label(method_row, text="WebP 编码", width=11).pack(side="left")
+    cmb_method = ttk.Combobox(method_row, textvariable=var_method, values=list(WEBP_METHODS),
+                              state="readonly", width=12)
+    cmb_method.pack(side="left", fill="x", expand=True)
     row2 = ttk.Frame(f1); row2.pack(fill="x", pady=(8, 0))
-    ttk.Label(row2, text="质量", width=10).pack(side="left")
+    ttk.Label(row2, text="质量", width=11).pack(side="left")
     scale = ttk.Scale(row2, from_=1, to=100, variable=var_quality,
                       command=lambda v: (var_quality.set(int(float(v))), update_q_label()))
     scale.pack(side="left", fill="x", expand=True)
@@ -1423,7 +1557,7 @@ def launch_gui() -> int:
     r = ttk.Frame(f2); r.pack(fill="x")
     ttk.Radiobutton(r, text="指定文件夹:", variable=var_outmode,
                     value="custom", command=update_outdir_state).pack(side="left")
-    ent_out = ttk.Entry(r, textvariable=var_outdir)
+    ent_out = ttk.Entry(r, textvariable=var_outdir, width=8)
     ent_out.pack(side="left", fill="x", expand=True, padx=(6, 6))
     btn_out = ttk.Button(r, text="浏览…", command=lambda: pick_outdir(), width=8)
     btn_out.pack(side="left")
@@ -1433,13 +1567,17 @@ def launch_gui() -> int:
 
     f3 = section(tab_set, "图像处理")
     ttk.Checkbutton(f3, text="递归处理子文件夹", variable=var_recursive).pack(anchor="w")
-    ttk.Checkbutton(f3, text="透明区域填充为背景色(而非保留透明)",
+    ttk.Checkbutton(f3, text="移除 EXIF / GPS / XMP，保留色彩配置",
+                    variable=var_strip).pack(anchor="w")
+    ttk.Checkbutton(f3, text="透明区域填充为背景色",
                     variable=var_flatten).pack(anchor="w")
     r3 = ttk.Frame(f3); r3.pack(fill="x", pady=(6, 0))
-    ttk.Label(r3, text="背景色", width=10).pack(side="left")
-    ttk.Entry(r3, textvariable=var_bg, width=10).pack(side="left")
-    ttk.Label(r3, text="  最长边(像素, 0=不缩放)", width=24).pack(side="left")
-    ttk.Entry(r3, textvariable=var_maxedge, width=8).pack(side="left")
+    ttk.Label(r3, text="背景色").pack(side="left")
+    ttk.Entry(r3, textvariable=var_bg, width=9).pack(side="right")
+    edge_row = ttk.Frame(f3)
+    edge_row.pack(fill="x", pady=(6, 0))
+    ttk.Label(edge_row, text="最长边（像素，0 保持原尺寸）").pack(side="left")
+    ttk.Entry(edge_row, textvariable=var_maxedge, width=9).pack(side="right")
 
     # 关于 / 开源仓库
     f4 = section(tab_set, "关于")
@@ -1460,24 +1598,33 @@ def launch_gui() -> int:
                command=lambda: open_in_browser(
                    f"{REPO_URL}/issues/new/choose")).pack(side="left", padx=(6, 0))
 
+    def bind_scrolling(widget):
+        for event in ("<MouseWheel>", "<Button-4>", "<Button-5>"):
+            widget.bind(event, scroll_settings)
+        widget.bind("<FocusIn>", reveal_setting)
+        for child in widget.winfo_children():
+            bind_scrolling(child)
+
+    bind_scrolling(pane)
+
     # 底部: 进度 + 状态 + 统计 + 仓库链接
     bottom = ttk.Frame(outer)
-    bottom.pack(fill="x", pady=(10, 0))
+    bottom.pack(side="bottom", before=body, fill="x", pady=(10, 0))
     pb = ttk.Progressbar(bottom, variable=var_progress, maximum=100.0)
     pb.pack(fill="x")
     line = ttk.Frame(bottom)
     line.pack(fill="x", pady=(6, 0))
-    ttk.Label(line, textvariable=var_status, anchor="w").pack(side="left", fill="x", expand=True)
+    ttk.Label(line, textvariable=var_status, anchor="w", width=1).pack(side="left", fill="x", expand=True)
     lbl_stat = ttk.Label(line, text="", anchor="e")
     lbl_stat.pack(side="right")
     # 状态栏右下角的仓库入口, 点一下就打开浏览器
-    repo_link = tk.Label(line, text="GitHub ⭐", fg="#0b6fc2", cursor="hand2",
+    repo_link = tk.Label(line, text="GitHub", fg="#336329", bg=paper, cursor="hand2",
                          font=("Microsoft YaHei UI", 9, "underline")
                          if sys.platform.startswith("win") else ("PingFang SC", 10, "underline"))
     repo_link.pack(side="right", padx=(10, 0))
     repo_link.bind("<Button-1>", lambda e: open_in_browser(REPO_URL))
     repo_link.bind("<Enter>", lambda e: repo_link.configure(fg="#0a86ea"))
-    repo_link.bind("<Leave>", lambda e: repo_link.configure(fg="#0b6fc2"))
+    repo_link.bind("<Leave>", lambda e: repo_link.configure(fg="#336329"))
 
 
     # 控件已就绪, 现在才能安全地初始化它们的状态
@@ -1490,6 +1637,10 @@ def launch_gui() -> int:
     root.bind("<Control-O>", lambda e: add_files())
     tree.bind("<Delete>", lambda e: remove_selected())
     tree.bind("<Control-a>", lambda e: tree.selection_set(tree.get_children()))
+    if sys.platform == "darwin":
+        root.bind("<Command-o>", lambda e: add_files())
+        tree.bind("<Command-a>", lambda e: tree.selection_set(tree.get_children()))
+        tree.bind("<BackSpace>", lambda e: remove_selected())
     root.bind("<Escape>", lambda e: stop())
     root.bind("<F5>", lambda e: start())
     root.bind("<Control-u>", lambda e: show_about_safe())

@@ -160,6 +160,97 @@ class GuiTests(unittest.TestCase):
             self.error.assert_not_called()
         self.run_gui(scenario)
 
+    def test_slow_preview_does_not_block_selection_or_show_old_photo(self):
+        started, release = threading.Event(), threading.Event()
+        self.addCleanup(release.set)
+        decode = wc.load_preview
+        calls = []
+
+        def delayed(path):
+            calls.append(path)
+            if path == self.sources[0]:
+                started.set()
+                if not release.wait(5):
+                    raise RuntimeError("preview blocked the event loop")
+            return decode(path)
+
+        def scenario(root):
+            self.button(root, "添加图片").invoke()
+            yield started.is_set
+            tree = self.tree(root)
+            tree.selection_set("1")
+            tree.selection_set("2")
+            release.set()
+            yield lambda: any(isinstance(w, ttk.Label) and "原图 · 图片2.png" in w.cget("text")
+                              for w in widgets(root))
+            self.assertEqual(calls, [self.sources[0], self.sources[2]])
+            self.error.assert_not_called()
+        with patch.object(wc, "load_preview", side_effect=delayed):
+            self.run_gui(scenario)
+
+    def test_retry_does_not_overwrite_other_rows_or_their_outputs(self):
+        original = self.root / "same.webp"
+        broken = self.root / "same.png"
+        with Image.new("RGB", (40, 30), "green") as im:
+            im.save(original)
+        source_bytes = original.read_bytes()
+        broken.write_bytes(b"broken")
+        self.sources = [original, broken]
+
+        def scenario(root):
+            self.button(root, "添加图片").invoke()
+            start = self.button(root, "开始转换")
+            yield lambda: not start.instate(["disabled"])
+            self.check(root, "智能模式").invoke()
+            self.check(root, "覆盖已有输出").invoke()
+            start.invoke()
+            yield lambda: not start.instate(["disabled"])
+            previous = self.root / "same(1).webp"
+            completed = previous.read_bytes()
+            with Image.new("RGB", (40, 30), "red") as im:
+                im.save(broken)
+            self.button(root, "重试失败").invoke()
+            yield lambda: not start.instate(["disabled"])
+            self.assertEqual(original.read_bytes(), source_bytes)
+            self.assertEqual(previous.read_bytes(), completed)
+            self.assertTrue((self.root / "same(2).webp").exists())
+            self.error.assert_not_called()
+        self.run_gui(scenario)
+
+    def test_privacy_resize_and_preview_output(self):
+        with Image.new("RGB", (180, 120), "orange") as im:
+            exif = im.getexif()
+            exif[0x010E] = "private"
+            im.save(self.sources[0], exif=exif)
+
+        def scenario(root):
+            self.button(root, "添加图片").invoke()
+            start = self.button(root, "开始转换")
+            yield lambda: not start.instate(["disabled"])
+            self.custom_output(root, str(self.out))
+            self.check(root, "智能模式").invoke()
+            self.check(root, "移除 EXIF").invoke()
+            method = next(w for w in widgets(root) if isinstance(w, ttk.Combobox) and w.get() == "高压缩率")
+            method.set("快速")
+            edge = next(w for w in widgets(root) if isinstance(w, ttk.Entry) and w.get() == "0")
+            edge.delete(0, "end")
+            edge.insert(0, "90")
+            start.invoke()
+            yield lambda: not start.instate(["disabled"])
+            with Image.open(self.out / "图片0.webp") as result:
+                self.assertEqual(result.size, (90, 60))
+                self.assertFalse(result.getexif())
+            toggle = self.check(root, "预览输出")
+            yield lambda: not toggle.instate(["disabled"])
+            toggle.invoke()
+            yield lambda: any(isinstance(w, ttk.Label) and "输出 · 图片0.webp" in w.cget("text")
+                              for w in widgets(root))
+            self.button(root, "清空列表").invoke()
+            yield lambda: toggle.instate(["disabled"])
+            self.assertFalse(self.tree(root).get_children())
+            self.error.assert_not_called()
+        self.run_gui(scenario)
+
     def test_busy_queue_is_locked_and_stop_can_resume(self):
         started, release = threading.Event(), threading.Event()
         self.addCleanup(release.set)
