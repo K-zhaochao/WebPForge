@@ -44,7 +44,8 @@ done < <(find "$artifacts" \( \( -type f \( -name WebPForge.exe -o -name WebPFor
 
 package() {
     local stage="$1" platform="$2"
-    cp "$root/README.md" "$root/README.en.md" "$root/LICENSE" "$stage/"
+    cp "$root/README.md" "$root/README.en.md" "$root/CHANGELOG.md" "$root/LICENSE" "$stage/"
+    cp -R "$root/docs" "$stage/"
     (cd "$stage" && zip -r -q --symlinks "$work/WebPForge-$version-$platform.zip" .)
     echo "[package] $platform from $3"
 }

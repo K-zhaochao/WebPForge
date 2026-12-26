@@ -40,9 +40,7 @@ jobs:
           VERSION="$(python -c 'from webp_converter import APP_VERSION; print(APP_VERSION)')"
           mkdir -p out stage
           cp -R dist/WebPForge.app stage/
-          for f in README.md README.en.md LICENSE; do
-            [ -f "$f" ] && cp "$f" stage/ || true
-          done
+          cp -R README.md README.en.md CHANGELOG.md LICENSE docs stage/
           # .app 必须先压缩再上传, 否则上传时会被展开, 外层 .app 名字丢失
           (cd stage && zip -r -q --symlinks "../out/WebPForge-${VERSION}-macOS-Intel.zip" .)
           ls -lh out/

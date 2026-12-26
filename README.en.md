@@ -2,322 +2,146 @@
 
 # WebPForge
 
-**Batch image → WebP converter for the desktop · Double-click to run · No Python required**
+**Compress one image in your browser or convert a whole folder on your desktop. Your pictures stay on your device.**
 
-[![Build & Release](https://github.com/K-zhaochao/WebPForge/actions/workflows/build.yml/badge.svg)](https://github.com/K-zhaochao/WebPForge/actions/workflows/build.yml)
-[![Release](https://img.shields.io/github/v/release/K-zhaochao/WebPForge?color=3ac0d6&label=release)](https://github.com/K-zhaochao/WebPForge/releases/latest)
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS-6f7cff)
+[![Tests](https://github.com/K-zhaochao/WebPForge/actions/workflows/test.yml/badge.svg)](https://github.com/K-zhaochao/WebPForge/actions/workflows/test.yml)
+[![Release](https://img.shields.io/github/v/release/K-zhaochao/WebPForge?color=48702e)](https://github.com/K-zhaochao/WebPForge/releases/latest)
+[![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-[中文](README.md) · **English**
-
-[**Official website & live WebP converter (Chinese / English)**](https://webp.royi.net/)
-
-Drop in a pile of JPG / PNG / BMP / GIF / TIFF files, hit **Start**, and get smaller WebP images.
+[**Convert online**](https://webp.royi.net/#playground) · [**Download the desktop app**](https://github.com/K-zhaochao/WebPForge/releases/latest) · [Changelog](CHANGELOG.md) · [中文](README.md)
 
 </div>
 
----
+## Choose a version
 
-## Download
+| Task | How to get started |
+| --- | --- |
+| Resize a photo or fit a file size limit | [Open the web converter](https://webp.royi.net/#playground). Select **EN** in the header. Choose, drop or paste an image to generate a downloadable WebP. |
+| Work offline on your phone | On Android, install from your browser menu. On iPhone or iPad, use Safari → Share → Add to Home Screen. Stay online until the app says offline resources are ready. |
+| Process folders, animations or lossless images | Download and unzip the Windows or macOS app. Python is bundled. The desktop interface is in Chinese. |
+| Automate conversions | Use the packaged command line with `--json` or [run from source](#run-from-source). |
 
-The [official website](https://webp.royi.net/) provides release downloads and a working browser demo.
-Switch between Chinese and English, or light and dark themes, from the header on desktop and mobile.
-Your preferences are remembered; the first visit follows your system theme.
-The demo converts static JPEG, PNG and WebP images locally, with a quality slider, visual comparison and downloadable output.
-Install the PWA on Android through the browser menu, or on iOS through Safari → Share → Add to Home Screen. This is an installable web app, not an APK or App Store native app. Offline conversion works after the initial cache finishes.
-Images are never uploaded. For batches, animation and lossless encoding, use the desktop application.
-Website development and GitHub Pages deployment are documented in [docs/website.md](docs/website.md).
+### Fit a file size limit in the browser
 
-Grab the archive for your system from [**Releases**](https://github.com/K-zhaochao/WebPForge/releases/latest) and just double-click it:
+1. Choose a still JPEG, PNG or WebP, or try one of the sample photos.
+2. Set **Longest edge** to `1600` pixels and **Target size** to `200` KB, for example. Both fields are optional. Resizing preserves the aspect ratio and never upscales.
+3. The quality slider sets a ceiling. The browser tries several quality levels and reports the actual quality, dimensions and size. If every attempt is too large, it keeps the smallest measured result and shows a warning. Try reducing the longest edge.
+4. Drag the divider to inspect detail, then download your WebP.
 
-| Platform | File |
-|---|---|
-| Windows 10/11 (x64) | `WebPForge-<version>-Windows-x64.zip` → run `WebPForge.exe` |
-| macOS (Apple Silicon / M-series) | `WebPForge-<version>-macOS-ARM64.zip` → run `WebPForge.app` |
-| macOS (Intel) | `WebPForge-<version>-macOS-Intel.zip` → run `WebPForge.app` |
+The web app handles one file at a time, up to 20 MB, 16 megapixels and 8,192 pixels per side. A KB is 1,000 bytes. Quality 100 still uses lossy browser encoding.
+The web app supports English and Chinese, light and dark themes, and offline conversion. It caches public resources and sample photos only. Save your result before refreshing.
 
-> **Intel Mac users**: v1.1.0 and newer releases include a separate Intel package, built automatically.
+## Downloads
 
-> The app is **not code-signed**, so the first launch triggers a system warning — this is expected:
-> - **Windows**: SmartScreen → *More info* → *Run anyway*
-> - **macOS**: right-click the app → *Open* → *Open* again (or run `xattr -cr WebPForge.app`)
+Choose the archive for your platform from [GitHub Releases](https://github.com/K-zhaochao/WebPForge/releases/latest).
 
-The user interface is currently in Chinese. The app itself is language-neutral in behaviour;
-contributions adding i18n are welcome.
+| Platform | Archive | After extracting |
+| --- | --- | --- |
+| Windows 10 / 11 x64 | `WebPForge-<version>-Windows-x64.zip` | Run `WebPForge.exe` |
+| Mac with Apple silicon | `WebPForge-<version>-macOS-ARM64.zip` | Open `WebPForge.app` |
+| Intel Mac | `WebPForge-<version>-macOS-Intel.zip` | Open `WebPForge.app` |
+| Self-hosted web app | `WebPForge-<version>-Web.zip` | Follow `START-HERE.txt` to serve the files over HTTP |
 
----
+The Windows executable lacks a publisher signature. The Mac app has no Apple notarization. Before opening a download, compare its SHA-256 digest with `SHA256SUMS.txt` from the same release. Use `Get-FileHash -Algorithm SHA256` in PowerShell or `shasum -a 256` on macOS. Investigate any mismatch or security warning before proceeding.
 
-## Features
+## Desktop workflow
 
-| Feature | Notes |
-|---|---|
-| Batch conversion | Background folder scanning, bounded parallel tasks, progress in completion order |
-| Drag & drop | Drop files/folders straight onto the window (Windows) |
-| Quality control | Adjustable 1–100, plus a true **lossless** mode |
-| Transparency kept | PNG alpha channels are preserved |
-| Auto-rotate | Applies EXIF orientation from phone photos |
-| Animation kept | Animated GIF → **animated WebP**, frames and loop intact |
-| Smart mode | Skips results that are not smaller, without creating an output; on by default in the GUI, opt in with `--smaller-only` in the CLI |
-| Source protection | Auto-renames by default; optional overwrite replaces existing outputs while protecting every input in the batch |
-| Stop and retry | Resume cancelled tasks or retry only failed files; one bad input does not abort the batch |
-| Preview | Correct photo orientation, fit-to-window thumbnails, actual output size after conversion |
-| Keep structure | Optionally recreates the sub-folder hierarchy |
-| Resize limit | Cap the longest edge at N pixels for the whole batch |
-| Unicode-safe | Chinese (and any non-ASCII) file names and paths work |
-| Fully offline | No network access, nothing is uploaded |
+![WebPForge desktop batch results with a photo preview](docs/desktop.png)
 
-**Input**: JPG / JPEG / PNG / BMP / GIF / TIFF / TGA / ICO / WebP / AVIF and anything else Pillow can read.
-**Output**: **WebP (default)**, plus PNG / JPEG / AVIF.
+1. Select **添加图片** to add pictures or **添加文件夹** for a folder. Windows also supports drag and drop. Recursive scans ignore duplicates.
+2. Under **设置** (Settings), choose the format, output folder and quality. For an album, try a separate output directory and **保留子文件夹结构** to preserve subfolders.
+3. Click **开始转换** (Start). Select a row to preview the original. After conversion, check **预览输出** to view the saved file. Double-click a row or press Enter to inspect paths and error details.
+4. **停止** (Stop) waits for active encoders to clean up. Start again to resume failed and cancelled tasks. **重试失败** retries only failed files. Once everything has finished, the app asks before processing the entire list again.
 
-AVIF encoding depends on your Pillow installation; use a recent Python and Pillow.
-Some recognized extensions, including HEIC and RAW, require extra Pillow plugins.
-Unsupported or corrupt files are reported individually.
+| Shortcut | Action |
+| --- | --- |
+| `Ctrl+O` or `⌘O` on Mac | Add images |
+| `Ctrl+A` / `Ctrl+C` or `⌘A` / `⌘C` | Select all / copy the selected source paths in the queue |
+| `Delete` or Mac Backspace | Remove selected rows from the queue without deleting files |
+| `F5` / `Esc` | Start or resume / stop |
+| `Ctrl+U` | Open About and the project link |
 
----
+### Conversion settings and file safety
 
-## Interface
-
-```
-┌────────────────────────────────────────────────────────────┐
-│  ➕Add images  📁Add folder  ➖Remove  🗑Clear   ■Stop ▶Start │
-├──────────────────────────────┬─────────────────────────────┤
-│  File            Size   Status│  ┌─Preview─┬─Settings─┐     │
-│  photo1.jpg     2.1 MB   Done │  │                │       │
-│  photo2.png     840 KB   Wait │  │  image preview │       │
-│  ...                          │  │                │       │
-├──────────────────────────────┴─────────────────────────────┤
-│  ████████████████████░░░░░░░░  Converting 128/200 …         │
-│                        200 files · 128 done · 76% smaller   │
-└────────────────────────────────────────────────────────────┘
-```
-
-### Stop, resume, and retry
-
-- **Stop** or `Esc` stops new tasks, waits for active encoders, and cleans temporary files.
-- Cancelled files have a separate status and count. They do not inflate savings or force progress to 100%.
-- **Start** resumes failed or cancelled items; **Retry failed** processes only failures.
-- If everything has completed or been smart-skipped, Start asks before processing the whole list again.
-- Adding, removing, clearing, and changing conversion settings are locked during scanning/conversion. Closing the window stops work before exiting.
-- **Open output folder** in the preview tab opens the selected output directory, or the source directory when no output was created.
-
-Folder scans exclude a nested custom output directory. Existing queue entries are kept;
-explicitly selecting that directory or its files is still supported.
-
-### Recommended settings
-
-| Option | Recommendation |
-|---|---|
-| **Format** | Keep `WebP`; switch to JPEG/PNG only for legacy software |
-| **Quality** | **75–85** is the sweet spot for the web; 90–95 for archiving |
-| **Lossless** | WebP / PNG only; disables PNG palette quantization. Unavailable for JPEG / AVIF |
-| **Smart mode** | Keeps only smaller results; turn off if every input must produce a target-format file |
-| **Output location** | Defaults to *next to the original*; pick a separate folder for big batches |
-| **Keep sub-folder structure** | Enable when processing a whole project tree |
-| **Overwrite existing outputs** | **Off** by default; input files and conflicting outputs within a batch still get unique names |
-| **Flatten transparency** | Needed only when converting to JPEG |
-| **Max edge** | `0` = no resize; e.g. `1920` to cap the width of the whole batch |
-
-PNG uses palette quantization when quality is below 100 and lossless is off.
-Invalid colors, dimensions, and CLI numeric options are reported before conversion.
-
----
+- **Formats**. The app reads JPEG, PNG, GIF, BMP, TIFF, WebP, ICO and other Pillow-supported files. Outputs include WebP, PNG, JPEG and AVIF. AVIF depends on the installed Pillow codecs. HEIC and some RAW formats require extra plugins.
+- **Speed and quality**. Start with quality 80 for web photos. Fast, Balanced and High compression map to WebP encoding methods 2, 4 and 6. The default is 6.
+- **Lossless and transparency**. WebP and PNG support lossless encoding. With lossless disabled and quality below 100, PNG can reduce the palette. It keeps RGBA if quantization would change alpha. JPEG fills transparent areas with the selected background colour, white by default.
+- **Animation**. WebP output preserves frame timing and loops from GIF, APNG and animated WebP. A separate APNG poster stays out of the animation timeline. Static output formats save only the first frame and report that in the result.
+- **Photo privacy**. The app applies EXIF orientation first. Enable metadata removal to strip EXIF, GPS and XMP while keeping the ICC profile. Check the file name and visible image content separately before sharing.
+- **Smart mode**. The GUI saves only smaller results by default. Turn it off when every image needs an output. The CLI enables it with `--smaller-only`.
+- **Name collisions**. The app normally adds `(1)`, `(2)`, and so on. Overwrite mode still protects queued inputs and other batch results. Later folder scans exclude a nested output directory.
 
 ## Command line
 
-The packaged app doubles as a CLI tool:
+The examples use the Python source. For a packaged download, replace `python webp_converter.py` with `.\WebPForge.exe` on Windows or `./WebPForge.app/Contents/MacOS/WebPForge` on macOS.
 
 ```bash
-# Convert a whole folder to WebP at quality 80
-WebPForge --cli -i ./photos -o ./out -q 80
+# Process a folder tree and cap the longest edge at 1920 pixels
+python webp_converter.py --cli -i ./photos -o ./out --keep --max-edge 1920 -q 80
 
-# Recurse and preserve the folder structure
-WebPForge --cli -i ./albums -o ./webp --keep -q 75
+# Strip photo metadata, encode faster and emit JSON
+python webp_converter.py --cli -i ./album -o ./share --strip-metadata --webp-method 2 --json
 
-# Lossless, capped at 1920px on the longest edge
-WebPForge --cli -i ./raw -o ./large --lossless --max-edge 1920
-
-# Same thing from source
-python webp_converter.py --cli -i ./photos -o ./out -q 80
+# Convert two images to lossless WebP
+python webp_converter.py --cli -i logo.png icon.png -o ./lossless --lossless
 ```
 
-### Options
+Windows also provides `convert.bat "D:\Photos" -o "D:\Output" --json`. The launcher forwards the exit code and supports UTF-8 output redirection.
 
-| Flag | Description |
-|---|---|
-| `--cli` | Command-line mode (don't open the GUI) |
-| `-i, --input` | Input files / folders / globs (one or more) |
-| `-o, --outdir` | Output directory (omitted: next to the source; `-o .`: current working directory) |
-| `-q, --quality` | Quality 1–100, default 80 |
-| `-f, --format` | Output format: `webp` (default) / `png` / `jpeg` / `avif` |
-| `--lossless` | Lossless WebP / PNG; rejected for JPEG / AVIF |
-| `--keep` | Preserve sub-folder structure |
-| `--overwrite` | Replace existing outputs while protecting all batch inputs and concurrent outputs |
-| `--flatten` | Fill transparent areas with a background colour |
-| `--bg` | Fill colour, default `#ffffff` |
-| `--max-edge` | Cap the longest edge in pixels; 0 = no resize |
-| `--smaller-only` | Only write the result if it is smaller |
-| `--no-recursive` | Do not descend into sub-folders |
-| `-j, --workers` | Worker threads (default: automatic) |
-| `--json` | JSON summary and per-file output paths, status, sizes, and errors |
-| `--selftest [REPORT]` | Verify the environment and conversion pipeline; optional report path |
+| Option | Behaviour |
+| --- | --- |
+| `--cli` | Use the command line. Launching with no arguments opens the GUI. |
+| `-i, --input` | One or more files, folders or glob patterns |
+| `-o, --outdir` | Save beside the originals when omitted. `-o .` selects the current directory. |
+| `-f, --format` | `webp` (default), `png`, `jpeg` / `jpg` or `avif` |
+| `-q, --quality` | Quality from 1–100, default 80 |
+| `--webp-method` | WebP encoding method from 0 (fastest) to 6 (default) |
+| `--lossless` | Lossless WebP or PNG. Explicit resizing and flattening still apply. |
+| `--strip-metadata` | Remove EXIF, GPS and XMP while retaining ICC |
+| `--max-edge` | Limit the longest edge in pixels. Zero keeps the input dimensions. |
+| `--flatten` / `--bg` | Fill transparency / choose the background colour, e.g. `"#ffffff"` |
+| `--keep` / `--no-recursive` | Preserve folders / scan only the top level |
+| `--overwrite` / `--smaller-only` | Replace existing outputs / save only smaller results |
+| `-j, --workers` | Number of parallel jobs. The default `0` selects up to eight automatically. |
+| `--json` | Print totals and per-file status, paths, sizes and errors |
+| `--selftest [REPORT]` | Run environment and conversion checks with an optional report path |
+| `-h, --help` / `-v, --version` | Show help / version |
 
-`Ctrl+C` requests cancellation and cleans unpublished results.
-Exit codes: `0` success/smart skips, `1` no inputs or environment error, `2` invalid arguments,
-`3` file failures, `130` cancelled items.
-JSON retains the original summary fields and adds `cancelled` and `items`.
-Per-file status is `ok`, `skipped`, `failed`, or `cancelled`; `output` is `null` when nothing was produced.
-On Windows, CLI stdout and stderr use UTF-8 and support pipes and file redirection.
-
----
+Each JSON entry in `items` has a status of `ok`, `skipped`, `failed` or `cancelled`. The `output` field is `null` if no file was created.
+Press `Ctrl+C` to stop. Exit codes are `0` for success or smart skips, `1` for missing inputs or environment errors, `2` for invalid arguments, `3` for file failures and `130` for cancellation.
 
 ## Run from source
+
+Use Python 3.8 or later with Tk and Pillow. A maintained Python version is recommended. On Linux, the Tk package is usually called `python3-tk`.
 
 ```bash
 git clone https://github.com/K-zhaochao/WebPForge.git
 cd WebPForge
 python -m pip install pillow
-python webp_converter.py            # open the GUI
+python webp_converter.py
 python webp_converter.py --selftest
 ```
 
-Requires Python **3.8+** with **tkinter** (bundled in the official python.org installers; on Linux usually `python3-tk`).
+## Build and test
 
----
-
-## Building it yourself
-
-### Windows
-
-```powershell
-powershell -ExecutionPolicy Bypass -File .\build_windows.ps1
-```
-
-Outputs `dist\WebPForge.exe` (single file) and `release\WebPForge-Windows.zip`.
-
-### macOS
+- In Windows PowerShell, run `.\build_windows.ps1` to produce `dist\WebPForge.exe` and `release\WebPForge-Windows.zip`.
+- On macOS, run `bash build_macos.sh` to create `dist/WebPForge.app` and an optional DMG.
+- The web build uses the Python standard library. Preview the result at <http://127.0.0.1:4173/>.
 
 ```bash
-chmod +x build_macos.sh
-./build_macos.sh
+python tools/build_site.py
+python -m http.server 4173 --bind 127.0.0.1 --directory _site
 ```
-
-Outputs `dist/WebPForge.app` and `dist/WebPForge.dmg`.
-
-> macOS apps must be built on macOS. If you'd rather not set up a toolchain,
-> just push a tag and let GitHub Actions build it for you.
-
-### Manual build
 
 ```bash
-python -m pip install pillow pyinstaller
-python tools/make_icon.py assets
-pyinstaller --clean --noconfirm build.spec
+python -X utf8 -m unittest discover -s tests -v
+node --test tests/site-*.test.mjs
+python tools/stress_test.py _stress
 ```
 
----
-
-## Releasing
-
-Update APP_VERSION in webp_converter.py, both numeric and string versions in version_info.txt, and CHANGELOG. Test before tagging. Example for a future unused version:
-
-```bash
-git add .
-git commit -m "Release WebPForge v1.2.0"
-git push origin main
-git tag -a v1.2.0 -m "WebPForge v1.2.0"
-git push origin v1.2.0
-```
-
-The workflow packages Windows x64, macOS ARM64 and Intel in parallel, then publishes the three ZIPs, the web ZIP, SHA256SUMS.txt and release-manifest.json. The website refreshes downloads after the release workflow completes. Manual runs only build artifacts. See [release maintenance](docs/releases.md).
-
-
----
-
-## Project layout
-
-```
-WebPForge/
-├── webp_converter.py            # everything: GUI + engine + CLI
-├── CHANGELOG.md                 # changes and validation notes
-├── tests/                       # conversion, file safety, CLI, and real GUI tests
-├── build.spec                   # PyInstaller configuration
-├── build_windows.ps1            # one-shot Windows build (self-tests the output)
-├── build_macos.sh               # one-shot macOS build (.app + .dmg)
-├── convert.bat                  # Windows CLI launcher
-├── version_info.txt             # exe version resource
-├── assets/                      # icons (generated by make_icon.py)
-├── .github/
-│   ├── workflows/
-│   │   ├── test.yml             # Windows / Linux regression tests
-│   │   ├── build.yml            # auto build Windows + Apple Silicon, publish Release
-│   │   └── build-intel.yml      # standalone Intel build fallback
-│   └── RELEASE_BODY.md          # release notes template
-└── tools/
-    ├── make_icon.py             # generate .ico / .icns
-    ├── make_testdata.py         # generate test images (unicode/alpha/animated/corrupt)
-    ├── stress_test.py           # concurrency stress test
-    ├── test_gui_flow.py         # GUI interaction chain test
-    ├── test_gui_launch.py       # GUI launch test
-    ├── test_packaged.py         # EXE self-test, JSON redirection, all output formats
-    ├── diag_gui.py              # GUI diagnostics
-    └── find_window.py           # locate the app window (verifies packaged output)
-```
-
----
-
-## Testing
-
-```bash
-python -m unittest discover -s tests -v      # all regressions (GUI needs a display)
-python webp_converter.py --selftest          # environment + conversion self-test
-python tools/make_testdata.py _testdata      # create test images
-python tools/stress_test.py _stress          # concurrency test (72 clashing names)
-python tools/test_gui_flow.py               # real GUI: preview, stop, resume, retry
-python tools/test_gui_launch.py             # GUI creation and normal shutdown on the main thread
-python tools/test_packaged.py dist/WebPForge.exe  # packaged checks (requires AVIF-capable Pillow)
-```
-
-Regression tests create and clean their own temporary images; `_testdata` is not required.
-On headless Linux, run `xvfb-run -a python -m unittest discover -s tests -v`.
-GUI tests explicitly skip when no display is available. The test workflow covers
-Windows / Linux and Python 3.8 / 3.13.
-
----
-
-## FAQ
-
-**Why did the file get *bigger*?**
-The source was probably already WebP, or an aggressively compressed JPEG. Keep **Smart mode** on and those files are skipped automatically.
-
-**My transparent PNG came out with a white background.**
-WebP **does** support transparency and it is preserved by default. Transparency is only lost if you enable *flatten transparency* or choose JPEG as the output format.
-
-**Do animated GIFs become static?**
-WebP keeps every frame, duration, and loop setting. A GIF without loop metadata plays once.
-PNG / JPEG / AVIF currently retain only the first frame; the result message states this.
-
-**Will it overwrite my originals?**
-By default the tool only adds files; clashes become `name(1).webp`. Even with overwrite enabled,
-every input in the current batch is protected. Existing outputs are replaced only after successful
-encoding; failures and cancellation preserve them.
-
-**How long does a few thousand images take?**
-The app scales across your CPU cores automatically. 1,000 typical photos usually take 1–3 minutes.
-
-**Does it phone home?**
-No. Everything happens locally and nothing is uploaded.
-
-**Nothing happens when I double-click on Windows.**
-Some antivirus tools block freshly built executables — whitelist it, or run
-`WebPForge.exe --selftest` from a terminal (the report is written to `WebPForge_selftest.txt`
-next to the executable).
-
-**macOS says the app "is damaged and can't be opened".**
-That's Gatekeeper reacting to an unsigned app. Run `xattr -cr WebPForge.app` to clear it.
-
----
+For headless Linux GUI tests, prefix the Python test command with `xvfb-run -a`. The stress test generates 72 colliding file names in a new or empty directory.
+For a full browser check, install Pillow and Playwright, build the site, then run `python tools/test_browser.py`. It uses installed Chrome, Chromium or the Playwright browser. See the [website](docs/website.md) and [release](docs/releases.md) guides in Chinese.
 
 ## License
 
-[MIT License](LICENSE) · free to use, modify and redistribute
+[MIT License](LICENSE). See the [asset credits and licenses](https://github.com/K-zhaochao/WebPForge/blob/main/site/assets/NOTICE.md) for the example photography and web fonts.

@@ -115,6 +115,8 @@ class ManifestTests(unittest.TestCase):
         self.assertEqual({p.name for p in out.iterdir()}, set(asset_names(self.tag, include_web=False).values()))
         for key in ("intel", "macos"):
             with zipfile.ZipFile(out / self.names[key]) as package:
+                self.assertIn("docs/desktop.png", package.namelist())
+                self.assertIn("CHANGELOG.md", package.namelist())
                 link = package.getinfo("WebPForge.app/Contents/MacOS/link")
                 self.assertEqual((link.external_attr >> 16) & 0o170000, 0o120000)
                 self.assertEqual(package.read(link), b"WebPForge")

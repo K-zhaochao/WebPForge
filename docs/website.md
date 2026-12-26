@@ -8,8 +8,8 @@
 
 ## 本地开发
 
-需要 Python 3.9+（推荐 3.13）；构建只使用标准库，没有前端运行时依赖。
-Node.js 22+ 仅用于图片校验模块的自动测试，无需 `npm install`。
+使用 Python 3.8+（建议 3.13）和标准库即可构建。页面不需要前端运行时框架。
+Node.js 22+ 用于图片、导出设置、语言和离线模块的自动测试，无需 `npm install`。
 
 ```bash
 python tools/build_site.py
@@ -26,8 +26,12 @@ python -m http.server 4173 --bind 127.0.0.1 --directory _site
 | `site/index.html` | 内容、语义结构、SEO、下载链接模板 |
 | `site/styles.css` | 排版、响应式布局、焦点状态、减少动画偏好 |
 | `site/app.js` | 导航、示例选择、本地读取、画质控制、实际编码与下载 |
+| `site/export-settings.js` | 校验最长边和目标 KB，求输出尺寸，按实测文件大小选择画质 |
 | `site/image-codec.js` | 解码前格式/尺寸/动画校验、文件名与体积计算 |
 | `site/image-input.js` | 文件选择、拖拽与粘贴的统一单图入口和可独立测试的事件处理 |
+| `site/sw.js` | 预缓存、离线导航与版本切换 |
+| `tools/release_assets.py` | 统一校验 GitHub 版本、文件名、链接和大小 |
+| `tools/test_browser.py` | 自动启动本地测试服务，校验下载与断网重载 |
 | `site/release.json` | 本地构建使用的已验证 Release 快照 |
 | `site/assets/` | 摄影、缩略图、字体、许可与实测样图清单 |
 | `tools/build_site.py` | 替换版本数据，检查链接、图片大小和锚点，生成 `_site/` |
@@ -37,6 +41,20 @@ python -m http.server 4173 --bind 127.0.0.1 --directory _site
 `_site/` 和 `_site_qa/` 是被 Git 忽略的本地构建/验证目录。构建脚本只会替换仓库内
 准确的 `_site/` 路径，并拒绝符号链接和越界路径。
 
+### 浏览器回归测试
+
+先运行 `python tools/build_site.py`。以下工具属于开发依赖，部署后的用户无需安装。Chromium 测试优先使用系统 Chrome 或 Chromium。其他浏览器使用 Playwright 安装的版本。
+
+```bash
+python -m pip install pillow playwright
+python -m playwright install chromium firefox webkit
+python tools/test_browser.py --browser chromium --screenshots _site_qa
+python tools/test_browser.py --browser firefox
+python tools/test_browser.py --browser webkit
+```
+
+每次测试会在回环地址启动一个临时服务，选择样图和本地测试照片，验证下载的 WebP，再真正关闭服务。最后刷新离线页面，检查示例转换和本地缩图。测试也核对页面发出的请求，遇到跨站请求、脚本报错和内容安全策略违规时会报错。
+
 ## 在线体验的边界
 
 - 通过文件选择器、拖拽或粘贴图片读取本机文件；图片不发送到服务器，也不写入浏览器持久存储。
@@ -45,7 +63,10 @@ python -m http.server 4173 --bind 127.0.0.1 --directory _site
 - 拒绝 GIF、APNG 和动态 WebP，避免默默丢掉动画帧。
 - 保留透明通道，按浏览器解码后的照片方向绘制。导出图重新编码，不保留原文件元数据。
 - 使用 Canvas `toBlob('image/webp', quality)`，并验证实际输出 MIME。浏览器不支持时给出说明，不把 PNG 假装成 WebP 下载。
-- 画质 100 仍然是有损 WebP；无损、动画和批量属于桌面版功能。
+- 最长边接受 1–8192 的整数像素。按比例缩小，不放大小图。选填的目标体积使用整数 KB，每 KB 1,000 字节。
+- 设置目标后，先尝试画质滑块上限，再用二分搜索试探较低画质。每次最多串行编码 8 次。文件大小与画质并非严格单调，用实际结果判断是否达标。达不到时保留已试结果中体积最小的一份并提示用户。
+- 画质 100 仍然是有损 WebP。无损、动画和批量属于桌面版功能。
+- 页面通过内容安全策略限定同源脚本和数据请求。只允许同源、Blob 和 data 图片。用户图片不发送到 GitHub、第三方 CDN 或分析服务。
 - 显示真实文件大小，包括结果变大的情况，不保证所有图片都变小。
 - 编码串行执行，快速操作会跳过过期请求；较早结束的回调不能覆盖新图片或新画质的结果。
 - 切换图片和结果时回收 Object URL。无效输入会保留上一次可用结果，文件选择取消不会清空图片。
@@ -58,7 +79,7 @@ python -m http.server 4173 --bind 127.0.0.1 --directory _site
 2. 点击按钮、将单张图片拖入转换卡片，或在非输入框区域粘贴剪贴板里的图片。普通文字和链接粘贴保持原行为，多文件选择显示单图限制提示。
 3. 图片通过格式与尺寸检查后自动转换，不需要寻找额外的开始按钮。结果区随后展开，显示当前文件名、前后对比、真实大小、画质设置和下载按钮。
 4. 示例属于可选体验；示例选中时同时显示「示例图片」标记和换成自己图片的说明。
-5. 「更换图片」保留有效旧结果直到新图读取成功；「重新开始」清空预览、文件名与下载地址，回收 Blob URL，恢复画质 80，并取消旧读取和过期编码回调。
+5. 「更换图片」保留有效旧结果直到新图读取成功；「重新开始」清空预览、文件名与下载地址，回收 Blob URL，恢复画质 80，清空尺寸与目标体积限制，并取消旧读取和过期编码回调。
 
 步骤状态和提示跟随转换进度及语言切换；浅色/暗色主题、手机布局和键盘焦点样式保持一致。手机使用「选择一张图片」标题，隐藏桌面粘贴快捷键提示。
 
@@ -78,10 +99,9 @@ python -m http.server 4173 --bind 127.0.0.1 --directory _site
 2. 发布正式 Release；GITHUB_TOKEN 创建的 Release 通过 Build & Release 的 workflow_run 完成事件触发官网刷新；
 3. 在 Actions → Deploy official website 手动运行。
 
-构建先运行图片处理、PWA 与部署契约测试，再通过公开 GitHub API 获取最新 Release 的 Windows x64
-与 macOS ARM64 ZIP 及其真实大小。两个安装包齐备后才继续发布。
-因此官网不会指向空安装包，也不需要浏览者每次请求 GitHub API。
-GitHub API 暂时不可用时部署会明确失败，已上线版本保持可用。
+构建先运行自动化测试，再通过 GitHub API 核对最新正式 Release 的四个 ZIP、SHA-256 清单和版本清单。
+每项均须完成上传且大小大于零，各平台链接必须匹配同一稳定版本的文件名。资源不完整或接口不可用时停止构建，已上线版本保持可用。
+访客无需请求 GitHub API。部署后，工作流从公开域名检查首页和带内容指纹的 Service Worker，若 CDN 暂未更新会在日志中提示。
 
 构建工作仅有仓库与 Pages 读取权限，部署工作使用 `pages: write` 和 `id-token: write`。
 不需要额外的部署密码或个人令牌。生产地址为 `https://webp.royi.net/`；CNAME、canonical、分享、robots 和 sitemap 均使用此域名。资源与 PWA scope 采用相对路径。
@@ -102,6 +122,7 @@ python tools/build_site.py --refresh-release
 python -m pip install pillow
 python tools/prepare_site_assets.py          # 更新图片、缩略图和分享预览
 python tools/prepare_site_assets.py --fonts  # 同时更新开放字体与标题文字子集
+python tools/prepare_site_assets.py --fonts-only  # 仅更新字体，保留现有照片和分享封面
 ```
 
 修改中文界面或提示后应重新生成字体子集，覆盖正文、标题与运行时提示。英文和数字优先使用 Manrope；未知文件名用系统字体兜底。
@@ -129,7 +150,7 @@ python tools/prepare_site_assets.py --fonts  # 同时更新开放字体与标题
 
 `sw.js` 仅缓存公开应用文件，用户图片和结果只存在于内存 Blob URL。首次需联网，成功后显示离线就绪；清理浏览器数据会清除缓存。
 
-缓存版本按渲染页面、脚本、样图、字体和下载信息的内容哈希生成。新 worker 不自动接管正在转换的页面，用户保存结果后点击更新才重载；关闭全部旧窗口也可完成正常更新。维护步骤见 [releases.md](releases.md)。
+缓存版本按渲染页面、脚本、样图、字体和下载信息的内容哈希生成。仅将离线转换需要的脚本、字体、样图原件、缩略图和图标等加入预缓存。按站点路径隔离缓存，避免不同子目录间相互清理。新 worker 不自动接管正在转换的页面，用户保存结果后点击更新才重载；关闭全部旧窗口也可完成正常更新。维护步骤见 [releases.md](releases.md)。
 
 
 脚本、样式、字体与 worker 使用构建内容哈希文件名，解决自定义域名 CDN 对 JS 长时间缓存造成的版本滞后。HTML 和其模块引用来自同一构建；旧客户端仍需完成一次正常更新。
@@ -168,3 +189,10 @@ python tools/prepare_site_assets.py --fonts  # 同时更新开放字体与标题
 - webp.royi.net 浏览器 HTTPS 访问、真实转换与离线就绪状态通过；验证保存后更新提示与操作。
 - 查明 Cloudflare 对旧 JS 设置 4 小时缓存，因此增加内容指纹资源与 worker，并通过联网导航发现新版 HTML；断网时回退缓存。
 - 手机真实设备的系统安装弹窗仍需实际 Android / iOS 设备体验；本次验证的是响应式 UI、平台指引、PWA 清单与 Chromium 离线机制。
+
+## 2026-12-26 验证记录
+
+- Chromium、Firefox 和 WebKit 分别验证两个语言、两个主题、九种视口宽度和选图前后两种状态。各引擎 72 组布局均无横向溢出。响应式视口测试不覆盖真实手机的系统安装确认流程。
+- 山野样图限制为 800 像素、目标 45 KB，实际下载的 WebP 为 800×600 且不超过 45,000 字节。目标降至 1 KB 时明确提示超出目标。测试也覆盖尺寸错误、中文文件名、半透明像素、EXIF 方向、快速切换和下载地址回收。
+- 在保留旧标签页的情况下部署新版，确认更新提示出现后仍可下载旧结果。确认更新后旧缓存清理，新版在服务器停止后仍能刷新、选择样图、缩图并下载。
+- 内容安全策略限制同源脚本和请求。测试期间未观察到策略违规、用户文件名出现在网络请求中或图片进入持久缓存。

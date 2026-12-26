@@ -103,7 +103,8 @@ if (-not $SkipZip) {
     New-Item -ItemType Directory -Path $Stage -Force | Out-Null
 
     Copy-Item $Exe $Stage
-    foreach ($extra in @("README.md", "README.en.md", "LICENSE", "convert.bat", "webp_converter.py")) {
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot "docs") -Destination $Stage -Recurse
+    foreach ($extra in @("README.md", "README.en.md", "CHANGELOG.md", "LICENSE", "convert.bat", "webp_converter.py")) {
         $src = Join-Path $PSScriptRoot $extra
         if (Test-Path $src) { Copy-Item $src $Stage }
     }

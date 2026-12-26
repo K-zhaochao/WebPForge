@@ -1,32 +1,24 @@
-## WebPForge @@TAG@@
-
-**在线使用：[webp.royi.net](https://webp.royi.net/)** · 图片在设备上处理，不上传。
-
-### 在线、手机与桌面
-
-- 在线：选择 JPG / PNG / WebP、调整画质、下载结果。
-- 手机 PWA：Android 用浏览器安装；iPhone / iPad 用 Safari「分享 → 添加到主屏幕」。缓存完成后可离线，不是 APK / App Store 原生版。
-- 桌面：独立运行，支持批量、动画与无损转换。
-
-| 系统 | 文件 | 使用方法 |
-| --- | --- | --- |
-| Windows 10 / 11 x64 | `WebPForge-@@VERSION@@-Windows-x64.zip` | 解压，运行 WebPForge.exe |
-| macOS Apple Silicon | `WebPForge-@@VERSION@@-macOS-ARM64.zip` | 解压，运行 WebPForge.app |
-| macOS Intel | `WebPForge-@@VERSION@@-macOS-Intel.zip` | 解压，运行 WebPForge.app |
-| 网页资源 | `WebPForge-@@VERSION@@-Web.zip` | 静态托管或本地 HTTP 服务；见 START-HERE.txt |
-
-桌面包无需 Python；macOS 应用未经过 Apple 公证，首次运行可能需要在系统设置中确认打开。
-SHA256SUMS.txt 提供下载校验值，release-manifest.json 记录版本、下载 URL 与真实大小。
+[**在线转换**](https://webp.royi.net/#playground) · [中文文档](https://github.com/K-zhaochao/WebPForge/blob/@@TAG@@/README.md) · [English guide](https://github.com/K-zhaochao/WebPForge/blob/@@TAG@@/README.en.md)
 
 ### 本版更新
 
-- 修复 macOS ZIP 缺少执行权限，保留权限与符号链接；发布前检查架构、bundle 版本与 SHA256。
+- **网页压缩**　可同时设置最长边和目标 KB。浏览器按实际编码大小调整画质，保留比例，达不到目标时会说明原因并保留本轮最小结果。图片在本机处理。
+- **桌面批量转换**　缩小大幅 JPEG 时减少解码内存，批量处理同名文件时减少重复的路径检查。预览改为后台加载，可切换原图和输出，双击列表项可查看文件详情。
+- **速度和隐私**　新增 WebP 编码速度选项和移除 EXIF、GPS、XMP 的开关。命令行对应 `--webp-method 0–6` 和 `--strip-metadata`，后者保留 ICC 色彩配置。
+- **转换修复**　保留 PNG 透明色和半透明边缘，排除 APNG 独立封面。重试或继续任务时保护列表中的其他原图和已完成输出。Windows 批处理启动器支持直接重定向 JSON。
+- **离线使用**　精简预缓存，支持安装更新前先保存当前结果。手机端可从 Android 浏览器菜单或 Safari「分享 → 添加到主屏幕」安装。
 
-- 在线使用优先，按设备选择下载或安装。
-- 手机安装、离线缓存、显式更新；缓存不保存用户图片。
-- 中文统一自托管 Noto Sans SC，英文 Manrope。
-- CNAME、SEO、分享与站点地图统一为 webp.royi.net。
-- Windows、Mac ARM64 / Intel、网页 ZIP 一起发布，完成后自动刷新官网。
-- 包含此前桌面转换可靠性与 Windows 并发覆盖修复。
+### 选择下载包
 
-[中文文档](https://github.com/K-zhaochao/WebPForge#readme) · [English docs](https://github.com/K-zhaochao/WebPForge/blob/main/README.en.md)
+| 平台 | 下载 | 解压后 |
+| --- | --- | --- |
+| Windows 10 / 11 x64 | [WebPForge-@@VERSION@@-Windows-x64.zip](https://github.com/K-zhaochao/WebPForge/releases/download/@@TAG@@/WebPForge-@@VERSION@@-Windows-x64.zip) | 运行 `WebPForge.exe` |
+| Apple 芯片 Mac | [WebPForge-@@VERSION@@-macOS-ARM64.zip](https://github.com/K-zhaochao/WebPForge/releases/download/@@TAG@@/WebPForge-@@VERSION@@-macOS-ARM64.zip) | 打开 `WebPForge.app` |
+| Intel Mac | [WebPForge-@@VERSION@@-macOS-Intel.zip](https://github.com/K-zhaochao/WebPForge/releases/download/@@TAG@@/WebPForge-@@VERSION@@-macOS-Intel.zip) | 打开 `WebPForge.app` |
+| 自行托管网页版 | [WebPForge-@@VERSION@@-Web.zip](https://github.com/K-zhaochao/WebPForge/releases/download/@@TAG@@/WebPForge-@@VERSION@@-Web.zip) | 参阅 `START-HERE.txt`，使用 HTTP 服务 |
+
+桌面版无需安装 Python。Windows 程序没有发布者签名，Mac 应用未经过 Apple 公证。建议打开前核对 [SHA256SUMS.txt](https://github.com/K-zhaochao/WebPForge/releases/download/@@TAG@@/SHA256SUMS.txt)。[release-manifest.json](https://github.com/K-zhaochao/WebPForge/releases/download/@@TAG@@/release-manifest.json) 提供版本、下载链接和实际字节数。
+
+### English summary
+
+Resize photos and set a target file size in the browser. The desktop app uses less memory for JPEG thumbnails, handles duplicate names more efficiently, and previews saved files. You can adjust WebP encoding speed and strip photo metadata while retaining ICC profiles. This version also fixes transparency, APNG timing and retry handling. The desktop UI is in Chinese. The web app supports English and Chinese.
