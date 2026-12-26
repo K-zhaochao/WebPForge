@@ -179,7 +179,7 @@ function renderResult(output) {
   const { width, height, targetBytes } = output.settings;
   const missed = targetBytes > 0 && output.blob.size > targetBytes;
   const details = ["{width} × {height} px · 画质 {quality}"];
-  if (targetBytes) details.push(missed
+  if (targetBytes) details.push("·", missed
     ? "超出目标，已保留本轮最小结果。可缩短最长边再试。"
     : "已达到体积目标。");
   setFeedback(details, { width, height, quality: output.quality }, missed);
