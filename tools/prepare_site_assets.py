@@ -98,8 +98,12 @@ def prepare_cover():
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--fonts", action="store_true", help="Download and subset the licensed website fonts")
+    parser.add_argument("--fonts-only", action="store_true", help="Refresh fonts without re-encoding photos")
     args = parser.parse_args()
     OUT.mkdir(parents=True, exist_ok=True)
+    if args.fonts_only:
+        prepare_fonts()
+        return
     samples = []
     for name, label, identifier in PHOTOS:
         source = OUT / f"{name}-original.jpg"

@@ -43,7 +43,7 @@ class SiteTests(unittest.TestCase):
         self.assertNotIn("@@", worker)
         urls = json.loads(re.search(r"const PRECACHE = (.*);", worker).group(1))
         self.assertTrue(any(re.fullmatch(r"\./pwa\.[a-f0-9]{16}\.js", url) for url in urls))
-        for module in ("preferences", "interface", "messages", "image-input"):
+        for module in ("preferences", "interface", "messages", "image-input", "export-settings"):
             self.assertTrue(any(re.fullmatch(r"\./" + module + r"\.[a-f0-9]{16}\.js", url) for url in urls))
         self.assertTrue(any(re.fullmatch(r"\./assets/heading-sc\.[a-f0-9]{16}\.woff2", url) for url in urls))
         worker_url = re.search(r'name="webpforge-worker" content="(.*?)"', html).group(1)
@@ -54,6 +54,15 @@ class SiteTests(unittest.TestCase):
         for url in urls:
             self.assertTrue((output / url).exists())
         self.assertTrue(all(url.startswith("./") for url in urls))
+        self.assertEqual(len(urls), len(set(urls)))
+        self.assertIn("./", urls)
+        self.assertNotIn("./index.html", urls)
+        self.assertNotIn("./assets/social-cover.jpg", urls)
+        samples = json.loads((output / "assets/samples.json").read_text(encoding="utf-8"))
+        for sample in samples:
+            self.assertIn("./" + sample["source"], urls)
+            self.assertIn("./" + sample["thumbnail"], urls)
+            self.assertNotIn("./" + sample["preview"], urls)
 
     def test_cache_version_is_reproducible_and_changes_with_content(self):
         self.run_tool("build_site.py")

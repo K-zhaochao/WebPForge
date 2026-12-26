@@ -9,7 +9,7 @@ const source = (name) => readFile(new URL(`../site/${name}`, import.meta.url), "
 test("every Chinese static text and accessibility label has an English translation", async () => {
   const html = (await source("index.html")).replace(/<(script|style)\b[^>]*>[\s\S]*?<\/\1>/g, "");
   const strings = html.split(/<[^>]+>/).concat(
-    [...html.matchAll(/(?:aria-label|alt|title|aria-valuetext|content)="([^"]*)"/g)].map((match) => match[1]),
+    [...html.matchAll(/(?:aria-label|alt|title|placeholder|aria-valuetext|content)="([^"]*)"/g)].map((match) => match[1]),
   );
   for (const text of strings) {
     if (!/[\u4e00-\u9fff]/.test(text) || /@@/.test(text)) continue;
@@ -18,7 +18,7 @@ test("every Chinese static text and accessibility label has an English translati
 });
 
 test("runtime errors, installation guidance and savings labels are localized", async () => {
-  for (const file of ["app.js", "pwa.js", "platform.js", "image-codec.js", "image-input.js"]) {
+  for (const file of ["app.js", "pwa.js", "platform.js", "image-codec.js", "image-input.js", "export-settings.js"]) {
     const strings = [...(await source(file)).matchAll(/"([^"\n]*[\u4e00-\u9fff][^"\n]*)"/g)];
     for (const [, text] of strings) assert.ok(Object.hasOwn(english, normalize(text)), `${file}: ${text}`);
   }

@@ -111,7 +111,8 @@ def validate_site(html):
     for css in SOURCE.glob("*.css"):
         references.references.extend(re.findall(r"url\(['\"]?([^)'\"]+)", css.read_text(encoding="utf-8")))
     for script in SOURCE.glob("*.js"):
-        references.references.extend(re.findall(r"from\s+['\"]([^'\"]+)", script.read_text(encoding="utf-8")))
+        references.references.extend(re.findall(r"(?:from|import)\s+['\"]([^'\"]+)",
+                                               script.read_text(encoding="utf-8")))
     for reference in references.references:
         parsed = urllib.parse.urlsplit(reference)
         if parsed.scheme or parsed.netloc:
@@ -158,8 +159,10 @@ def main():
                else json.loads((SOURCE / "release.json").read_text(encoding="utf-8")))
     validate_release(release)
     fingerprint = hashlib.sha256(json.dumps(release, sort_keys=True).encode())
+    # The chosen release is already represented above. A snapshot-only commit
+    # after publishing must not cause a second, identical PWA update.
     for path in sorted(SOURCE.rglob("*")):
-        if path.is_file():
+        if path.is_file() and path.name not in ("release.json", "package.json"):
             fingerprint.update(path.relative_to(SOURCE).as_posix().encode())
             fingerprint.update(path.read_bytes())
     build_id = fingerprint.hexdigest()[:16]
@@ -169,6 +172,7 @@ def main():
         "WORKER_URL": "./" + worker_filename,
         "RELEASE_TAG": release["tag"],
         "RELEASE_URL": release["url"],
+        "CHECKSUMS_URL": f"https://github.com/{REPOSITORY}/releases/download/{release['tag']}/SHA256SUMS.txt",
         "WINDOWS_URL": release["windows"]["url"],
         "MACOS_URL": release["macos"]["url"],
         "WINDOWS_SIZE": f"{release['windows']['bytes'] / 1_000_000:.1f} MB",
@@ -224,8 +228,16 @@ def main():
     for path in files:
         digest.update(path.relative_to(OUTPUT).as_posix().encode())
         digest.update(path.read_bytes())
-    urls = ["./"] + ["./" + path.relative_to(OUTPUT).as_posix() for path in files
-                       if path.suffix not in (".md", ".txt") and path.name != "CNAME"]
+    # The converter encodes from the originals. Reference WebPs are used for
+    # build-time statistics only, and social artwork is for link previews.
+    samples = json.loads((OUTPUT / "assets/samples.json").read_text(encoding="utf-8"))
+    offline_assets = {"assets/samples.json", "assets/alpine-hero.webp", "manifest.webmanifest",
+                      "assets/favicon.png", "assets/apple-touch-icon.png"}
+    offline_assets.update(icon["src"] for icon in manifest["icons"])
+    offline_assets.update(sample[key] for sample in samples for key in ("source", "thumbnail"))
+    offline_assets.update(path.relative_to(OUTPUT).as_posix() for path in files
+                          if path.suffix in {".js", ".css", ".woff2"})
+    urls = ["./"] + ["./" + path for path in sorted(offline_assets)]
     worker = (OUTPUT / "sw.js").read_text(encoding="utf-8")
     worker = worker.replace("@@CACHE_VERSION@@", digest.hexdigest()[:16])
     worker = worker.replace("@@PRECACHE_URLS@@", json.dumps(urls, ensure_ascii=False))

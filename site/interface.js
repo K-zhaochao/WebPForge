@@ -19,8 +19,8 @@ while (walker.nextNode()) {
     staticText.push({ node, original: node.data, key, last: node.data });
 }
 const staticAttributes = [];
-for (const element of document.querySelectorAll("[aria-label], [alt], [title], [aria-valuetext], meta[name='description'], meta[property='og:title'], meta[property='og:description']")) {
-  for (const name of ["aria-label", "alt", "title", "aria-valuetext", "content"]) {
+for (const element of document.querySelectorAll("[aria-label], [alt], [title], [placeholder], [aria-valuetext], meta[name='description'], meta[property='og:title'], meta[property='og:description']")) {
+  for (const name of ["aria-label", "alt", "title", "placeholder", "aria-valuetext", "content"]) {
     const original = element.getAttribute(name);
     if (original && (Object.hasOwn(english, normalize(original)) || original.startsWith("下载 WebPForge ")))
       staticAttributes.push({ element, name, original, last: original });

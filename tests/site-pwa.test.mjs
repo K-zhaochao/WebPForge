@@ -72,12 +72,16 @@ test("worker serves app and script offline but never caches uploads or external 
 
 test("worker activation removes only old application caches", async () => {
   const harness = await workerHarness();
-  harness.buckets.set("webpforge-old", {});
+  harness.buckets.set("webpforge-0123456789abcdef", {});
+  harness.buckets.set("webpforge:/:old", {});
+  harness.buckets.set("webpforge:/another/:version", {});
   harness.buckets.set("unrelated-app", {});
   let task;
   harness.handlers.activate({ waitUntil: (promise) => { task = promise; } });
   await task;
-  assert.equal(harness.buckets.has("webpforge-old"), false);
+  assert.equal(harness.buckets.has("webpforge-0123456789abcdef"), false);
+  assert.equal(harness.buckets.has("webpforge:/:old"), false);
+  assert.equal(harness.buckets.has("webpforge:/another/:version"), true);
   assert.equal(harness.buckets.has("unrelated-app"), true);
   assert.equal(harness.status().claimed, true);
 });

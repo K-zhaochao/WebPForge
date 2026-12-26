@@ -1,8 +1,8 @@
 /* Rendered by tools/build_site.py. Only public application files are cached. */
-const CACHE_PREFIX = "webpforge-";
+const APP_ROOT = new URL("./", self.location).href;
+const CACHE_PREFIX = "webpforge:" + new URL(APP_ROOT).pathname + ":";
 const CACHE_NAME = CACHE_PREFIX + "@@CACHE_VERSION@@";
 const PRECACHE = @@PRECACHE_URLS@@;
-const APP_ROOT = new URL("./", self.location).href;
 const PUBLIC_URLS = new Set(PRECACHE.map((path) => new URL(path, APP_ROOT).href));
 
 self.addEventListener("install", (event) => {
@@ -15,7 +15,10 @@ self.addEventListener("message", (event) => {
 self.addEventListener("activate", (event) => {
   event.waitUntil((async () => {
     for (const key of await caches.keys()) {
-      if (key.startsWith(CACHE_PREFIX) && key !== CACHE_NAME) await caches.delete(key);
+      // Retire the old unscoped format only at the root. Two independently
+      // hosted copies under /a/ and /b/ must not evict one another's cache.
+      const legacy = new URL(APP_ROOT).pathname === "/" && /^webpforge-[a-f0-9]{16}$/.test(key);
+      if (legacy || (key.startsWith(CACHE_PREFIX) && key !== CACHE_NAME)) await caches.delete(key);
     }
     await self.clients.claim();
   })());

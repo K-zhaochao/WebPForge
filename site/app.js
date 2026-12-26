@@ -1,5 +1,6 @@
 import { t, setText, setAttributeText } from "./interface.js";
 import { bindImageIngress } from "./image-input.js";
+import { encodeToTarget, exportSettings, sameSettings } from "./export-settings.js";
 import {
   ImageInputError,
   MAX_FILE_BYTES,
@@ -45,6 +46,9 @@ const beforeImage = $("#before-image");
 const afterImage = $("#after-image");
 const qualityRange = $("#quality-range");
 const qualityValue = $("#quality-value");
+const maxEdge = $("#max-edge");
+const targetSize = $("#target-size");
+const feedback = $("#export-feedback");
 const status = $("#conversion-status");
 const indicator = $("#result-indicator");
 const download = $("#download-result");
@@ -99,12 +103,38 @@ function setStatus(message, error = false) {
   syncWorkbench();
 }
 
+function reportInputError(message) {
+  setStatus(message, true);
+  // A picker opened from the homepage can fail far above this status line.
+  const bounds = status.getBoundingClientRect();
+  if (bounds.top < header.offsetHeight || bounds.bottom > window.innerHeight)
+    status.scrollIntoView({ block: "center" });
+}
+
+function disableSettings(disabled) {
+  for (const input of [qualityRange, maxEdge, targetSize]) input.disabled = disabled;
+}
+
+function readSettings() {
+  const image = state.source.image;
+  return exportSettings(image.naturalWidth, image.naturalHeight, Number(qualityRange.value),
+    maxEdge.validity.badInput ? NaN : maxEdge.value,
+    targetSize.validity.badInput ? NaN : targetSize.value);
+}
+
+function currentOutput() {
+  if (!state.output || state.output.source !== state.source) return false;
+  try { return sameSettings(state.output.settings, readSettings()); }
+  catch { return false; }
+}
+
+function setFeedback(message, values = {}, warning = false) {
+  setText(feedback, message, values);
+  feedback.classList.toggle("is-warning", warning);
+}
+
 function syncDownload() {
-  const ready =
-    !state.loading &&
-    state.output &&
-    state.output.source === state.source &&
-    state.output.quality === Number(qualityRange.value);
+  const ready = !state.loading && state.stage === "download" && currentOutput();
   download.setAttribute("aria-disabled", String(!ready));
   download.tabIndex = ready ? 0 : -1;
   if (ready) {
@@ -123,6 +153,9 @@ function showPending(message) {
   $("#saving-number").textContent = "…";
   setText($("#saving-label"), "正在计算真实体积");
   $("#converted-size").textContent = "—";
+  $("#original-size-bar").style.width = "100%";
+  $("#output-size-bar").style.width = "0%";
+  setFeedback(message);
   setStatus(message);
   syncDownload();
 }
@@ -140,8 +173,16 @@ function renderResult(output) {
   setText($("#saving-label"), savings.label);
   $("#original-size").textContent = formatBytes(output.source.file.size);
   $("#converted-size").textContent = formatBytes(output.blob.size);
-  $("#output-size-bar").style.width =
-    `${Math.min(100, (output.blob.size / output.source.file.size) * 100)}%`;
+  const largest = Math.max(output.source.file.size, output.blob.size);
+  $("#original-size-bar").style.width = `${100 * output.source.file.size / largest}%`;
+  $("#output-size-bar").style.width = `${100 * output.blob.size / largest}%`;
+  const { width, height, targetBytes } = output.settings;
+  const missed = targetBytes > 0 && output.blob.size > targetBytes;
+  const details = ["{width} × {height} px · 画质 {quality}"];
+  if (targetBytes) details.push(missed
+    ? "超出目标，已保留本轮最小结果。可缩短最长边再试。"
+    : "已达到体积目标。");
+  setFeedback(details, { width, height, quality: output.quality }, missed);
   setText(indicator, "真实转换");
   afterImage.src = output.url;
   setAttributeText(afterImage, "alt", "{name}，质量 {quality} 的 WebP 转换结果", {name: sourceLabel(output.source), quality: output.quality});
@@ -158,8 +199,10 @@ function updateQualityLabel() {
   qualityValue.value = String(quality);
   const position = ((quality - 1) / 99) * 100;
   qualityRange.style.background = `linear-gradient(to right, var(--lime) ${position}%, #515b45 ${position}%)`;
+  setText($("#quality-label"), targetSize.value ? "画质上限" : "转换画质");
   setText($("#quality-help"),
-    quality === 100
+    targetSize.value ? "在上限内自动调整画质，尽量达到目标体积。"
+    : quality === 100
       ? "100 仍为有损编码。需要无损？请用桌面版。"
       : quality < 50
         ? "体积更小了，也请留意纹理与边缘的细节。"
@@ -175,44 +218,65 @@ function queueEncoding(immediate = false, recoveryNotice = null) {
   const version = ++state.encodeVersion;
   if (!state.source || state.loading) return;
   const source = state.source;
-  const quality = Number(qualityRange.value);
-  showPending("正在本地生成 WebP…");
-  if (recoveryNotice) setStatus(recoveryNotice, true);
+  for (const input of [maxEdge, targetSize])
+    input.setAttribute("aria-invalid", String(!input.validity.valid));
+  let settings;
+  try {
+    settings = readSettings();
+  } catch (error) {
+    state.stage = "error";
+    setText(indicator, "未完成");
+    $("#saving-number").textContent = "—";
+    $("#converted-size").textContent = "—";
+    $("#output-size-bar").style.width = "0%";
+    setText($("#saving-label"), "请检查导出设置");
+    setFeedback(error.message, {}, true);
+    setStatus(error.message, true);
+    syncDownload();
+    return;
+  }
+  if (currentOutput()) {
+    renderResult(state.output);
+    if (recoveryNotice) reportInputError(recoveryNotice);
+    return;
+  }
+  const isCurrent = () => version === state.encodeVersion && source === state.source && !state.loading;
+  showPending(settings.targetBytes ? "正在尝试不同画质…" : "正在本地生成 WebP…");
+  if (recoveryNotice) reportInputError(recoveryNotice);
   state.timer = setTimeout(
     () => {
       // Serial encoding keeps memory bounded. Obsolete queued requests are skipped;
       // in-flight callbacks may finish, but cannot replace a newer image or result.
       state.encodeChain = state.encodeChain.then(async () => {
-        if (version !== state.encodeVersion || state.loading) return;
+        if (!isCurrent()) return;
         const canvas = document.createElement("canvas");
         let url;
         try {
-          canvas.width = source.image.naturalWidth;
-          canvas.height = source.image.naturalHeight;
+          canvas.width = settings.width;
+          canvas.height = settings.height;
           const context = canvas.getContext("2d");
           if (!context)
             throw new ImageInputError(
               "浏览器无法创建图片画布，请换用较新的浏览器，或下载桌面版。",
             );
-          context.drawImage(source.image, 0, 0);
-          const blob = await new Promise((resolve) =>
-            canvas.toBlob(resolve, "image/webp", quality / 100),
-          );
-          if (version !== state.encodeVersion || source !== state.source)
-            return;
-          if (!blob || blob.type !== "image/webp") {
-            throw new ImageInputError(
-              "当前浏览器不支持 WebP 编码，请使用新版 Chrome、Edge、Firefox，或下载桌面版。",
-            );
-          }
+          context.imageSmoothingQuality = "high";
+          context.drawImage(source.image, 0, 0, settings.width, settings.height);
+          const result = await encodeToTarget(settings, (quality) =>
+            new Promise((resolve) => canvas.toBlob(resolve, "image/webp", quality / 100)),
+            isCurrent);
+          if (!result || !isCurrent()) return;
+          const { blob, quality } = result;
+          // Release the pixel buffer before allocating a decoder for the result.
+          canvas.width = canvas.height = 0;
           url = URL.createObjectURL(blob);
           const check = new Image();
           check.src = url;
           await check.decode();
-          if (version !== state.encodeVersion || source !== state.source)
-            return;
+          if (!isCurrent()) return;
+          if (check.naturalWidth !== settings.width || check.naturalHeight !== settings.height)
+            throw new Error("Unexpected output dimensions");
           const previous = state.output;
-          state.output = { source, quality, blob, url };
+          state.output = { source, settings, quality, blob, url };
           url = null;
           renderResult(state.output);
           if (recoveryNotice) setStatus(recoveryNotice, true);
@@ -223,12 +287,10 @@ function queueEncoding(immediate = false, recoveryNotice = null) {
           setText(indicator, "未完成");
           $("#saving-number").textContent = "—";
           setText($("#saving-label"), "换个设置，或使用桌面版");
-          setStatus(
-            error instanceof ImageInputError
-              ? error.message
-              : "转换没有完成。请重选图片，或使用桌面版再试一次。",
-            true,
-          );
+          const message = error instanceof ImageInputError ? error.message
+            : "转换没有完成。请重选图片，或使用桌面版再试一次。";
+          setFeedback(message, {}, true);
+          setStatus(message, true);
           // A previous output can remain visible, but must never be downloadable
           // as if it belonged to this failed request.
           if (state.output) URL.revokeObjectURL(state.output.url);
@@ -255,7 +317,7 @@ async function loadSource(getFile, label, sampleId = null) {
   state.readController = new AbortController();
   state.loading = true;
   state.stage = "convert";
-  qualityRange.disabled = true;
+  disableSettings(true);
   setText(indicator, "读取中");
   setStatus("正在读取图片，准备本地转换…");
   syncDownload();
@@ -267,7 +329,7 @@ async function loadSource(getFile, label, sampleId = null) {
       throw new ImageInputError("图片超过 20 MB，请使用桌面版处理这个文件。");
     const metadata = inspectImage(await file.arrayBuffer());
     if (version !== state.sourceVersion) return;
-    url = URL.createObjectURL(file);
+    url = URL.createObjectURL(file.slice(0, file.size, metadata.mime));
     const image = new Image();
     image.src = url;
     await image.decode();
@@ -303,21 +365,22 @@ async function loadSource(getFile, label, sampleId = null) {
       button.classList.toggle("is-active", selected);
       button.setAttribute("aria-pressed", String(selected));
     });
-    qualityRange.disabled = false;
+    disableSettings(false);
     if (previousSource) URL.revokeObjectURL(previousSource.url);
     if (previousOutput) URL.revokeObjectURL(previousOutput.url);
     queueEncoding(true);
+    resultPanel.focus({ preventScroll: true });
     resultPanel.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth", block: "start" });
   } catch (error) {
     if (version !== state.sourceVersion) return;
     state.loading = false;
     state.stage = state.source ? "error" : "select";
-    qualityRange.disabled = !state.source;
+    disableSettings(!state.source);
     const message =
       error instanceof ImageInputError
         ? error.message
         : "图片读取失败，请换一张图片，或重新选择示例。";
-    if (state.output && state.output.quality === Number(qualityRange.value)) {
+    if (currentOutput()) {
       renderResult(state.output);
     } else if (state.source) {
       // Invalid input must not strand a pending quality change. Resume the last
@@ -329,7 +392,7 @@ async function loadSource(getFile, label, sampleId = null) {
       $("#saving-number").textContent = "—";
       setText($("#saving-label"), "选择一张静态图片，再试一次");
     }
-    setStatus(message, true);
+    reportInputError(message);
     syncDownload();
   } finally {
     if (url) URL.revokeObjectURL(url);
@@ -367,10 +430,12 @@ function updateComparison() {
   setAttributeText(compareRange, "aria-valuetext", "原图占左侧 {left}%，WebP 占右侧 {right}%", {left: position, right: 100 - position});
 }
 compareRange.addEventListener("input", updateComparison);
-qualityRange.addEventListener("input", () => {
-  updateQualityLabel();
-  queueEncoding();
-});
+for (const input of [qualityRange, maxEdge, targetSize]) {
+  input.addEventListener("input", () => {
+    updateQualityLabel();
+    queueEncoding();
+  });
+}
 sampleButtons.forEach((button) =>
   button.addEventListener("click", () => selectSample(button.dataset.sample)),
 );
@@ -381,7 +446,7 @@ const ingress = bindImageIngress({
   document,
   target: tool,
   onFile: (file) => loadSource(async () => file, file.name),
-  onError: (error) => setStatus(error.message, true),
+  onError: (error) => reportInputError(error.message),
   onDrag: (active) => dropzone.classList.toggle("is-drag-over", active),
 });
 fileInput.addEventListener("change", () => {
@@ -400,7 +465,12 @@ $("#reset-converter").addEventListener("click", () => {
   state.loading = false;
   state.stage = "select";
   qualityRange.value = "80";
-  qualityRange.disabled = true;
+  disableSettings(true);
+  for (const input of [maxEdge, targetSize]) {
+    input.value = "";
+    input.removeAttribute("aria-invalid");
+  }
+  setFeedback("");
   compareRange.value = "50";
   updateQualityLabel();
   updateComparison();
@@ -416,6 +486,7 @@ $("#reset-converter").addEventListener("click", () => {
   setText(indicator, "准备中");
   setText($("#saving-label"), "正在准备真实转换");
   $("#output-size-bar").style.width = "0%";
+  $("#original-size-bar").style.width = "100%";
   sampleButtons.forEach((button) => { button.classList.remove("is-active"); button.setAttribute("aria-pressed", "false"); });
   setStatus("等待选择图片，选好后自动转换。");
   syncDownload();
@@ -429,6 +500,7 @@ download.addEventListener("click", (event) => {
 
 window.addEventListener("pagehide", (event) => {
   if (event.persisted) return;
+  ++state.selectionVersion;
   ++state.sourceVersion;
   ++state.encodeVersion;
   state.readController?.abort();

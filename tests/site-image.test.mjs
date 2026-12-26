@@ -121,4 +121,42 @@ test("download filename preserves Chinese while removing path separators", () =>
   assert.equal(outputFilename("周末的山野.png"), "周末的山野.webp");
   assert.equal(outputFilename("../unsafe:name.jpg"), ".._unsafe_name.webp");
   assert.equal(outputFilename(".jpg"), "image.webp");
+  assert.equal(outputFilename("NUL.png"), "_NUL.webp");
+  assert.equal(outputFilename("com1.test.png"), "_com1.test.webp");
+  assert.equal(outputFilename("a\u202eexe.jpg"), "a_exe.webp");
+  const longName = outputFilename("照片📷".repeat(100) + ".png");
+  assert.ok(Buffer.byteLength(longName) < 256);
+  assert.equal(Buffer.from(longName).toString(), longName);
+});
+
+test("extended WebP dimensions must agree with a single complete pixel chunk", () => {
+  const webp = Buffer.alloc(44);
+  webp.write("RIFF");
+  webp.writeUInt32LE(36, 4);
+  webp.write("WEBPVP8X", 8);
+  webp.writeUInt32LE(10, 16);
+  webp.write("VP8L", 30);
+  webp.writeUInt32LE(5, 34);
+  webp[38] = 0x2f;
+  assert.equal(inspectImage(webp).width, 1);
+  webp[24] = 1;
+  assert.throws(() => inspectImage(webp), /不完整/);
+  webp[24] = 0;
+  webp.writeUInt32LE(9000, 39);
+  assert.throws(() => inspectImage(webp), /尺寸较大/);
+  webp.writeUInt32LE(0, 39);
+  const duplicate = Buffer.concat([webp, webp.subarray(30)]);
+  duplicate.writeUInt32LE(duplicate.length - 8, 4);
+  assert.throws(() => inspectImage(duplicate), /不完整/);
+  webp.writeUInt32LE(35, 4);
+  assert.throws(() => inspectImage(webp), /不完整/);
+});
+
+test("a second PNG header or an orphan animation frame is not a still image", async () => {
+  const png = await asset("favicon.png");
+  const header = png.subarray(8, 33);
+  const duplicate = Buffer.concat([png.subarray(0, 33), header, png.subarray(33)]);
+  assert.throws(() => inspectImage(duplicate), /不完整/);
+  duplicate.write("fcTL", 37);
+  assert.throws(() => inspectImage(duplicate), /动画/);
 });

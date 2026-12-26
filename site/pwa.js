@@ -54,10 +54,15 @@ syncInstall();
 if ("serviceWorker" in navigator && window.isSecureContext) {
   navigator.serviceWorker.addEventListener("controllerchange", () => {
     syncOffline();
+    showUpdate();
     if (updateRequested) window.location.reload();
   });
   const showUpdate = () => {
-    if (registration.waiting && navigator.serviceWorker.controller) document.querySelector("#app-update").hidden = false;
+    document.querySelector("#app-update").hidden = !(registration?.waiting && navigator.serviceWorker.controller);
+  };
+  const unavailable = () => {
+    if (navigator.serviceWorker.controller || registration?.active) syncOffline();
+    else setText(offlineStatus, "离线资源暂未就绪，仍可在线转换；联网后重新打开可再次准备。");
   };
   document.querySelector("#update-app").addEventListener("click", () => {
     if (!registration?.waiting) return;
@@ -69,17 +74,18 @@ if ("serviceWorker" in navigator && window.isSecureContext) {
     registration = value;
     showUpdate();
     syncOffline();
-    registration.addEventListener("updatefound", () => {
+    const trackInstall = () => {
       const worker = registration.installing;
       worker?.addEventListener("statechange", () => {
         showUpdate();
-        syncOffline();
+        if (worker.state === "redundant") unavailable();
+        else syncOffline();
       });
-    });
+    };
+    trackInstall();
+    registration.addEventListener("updatefound", trackInstall);
     navigator.serviceWorker.ready.then(syncOffline);
-  }).catch(() => {
-    setText(offlineStatus, "离线资源暂未就绪，仍可在线转换；联网后重新打开可再次准备。");
-  });
+  }).catch(unavailable);
 } else {
   setText(offlineStatus, "当前环境使用在线版；离线安装请通过 HTTPS 官网在新版浏览器中打开。");
 }

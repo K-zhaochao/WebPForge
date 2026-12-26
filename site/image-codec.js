@@ -67,10 +67,11 @@ export function inspectImage(input) {
       const length = view.getUint32(offset);
       if (length > bytes.length - offset - 12) throw invalid();
       const chunk = ascii(offset + 4, 4);
-      if (chunk === "acTL") throw animated();
-      if (chunk === "IDAT") hasPixels = true;
+      if (chunk === "IHDR" && offset !== 8) throw invalid();
+      if (chunk === "acTL" || chunk === "fcTL" || chunk === "fdAT") throw animated();
+      if (chunk === "IDAT" && length > 0) hasPixels = true;
       if (chunk === "IEND") {
-        if (!hasPixels) throw invalid();
+        if (!hasPixels || length !== 0) throw invalid();
         return dimensions;
       }
       offset += length + 12;
@@ -82,17 +83,18 @@ export function inspectImage(input) {
     const end = view.getUint32(4, true) + 8;
     if (end > bytes.length || end < 20) throw invalid();
     let dimensions;
-    let hasPixels = false;
+    let pixels;
     const uint24 = (offset) =>
       bytes[offset] | (bytes[offset + 1] << 8) | (bytes[offset + 2] << 16);
-    for (let offset = 12; offset + 8 <= end; ) {
+    for (let offset = 12; offset < end; ) {
+      if (offset + 8 > end) throw invalid();
       const chunk = ascii(offset, 4);
       const length = view.getUint32(offset + 4, true);
       const start = offset + 8;
-      if (length > end - start) throw invalid();
+      if (length + (length % 2) > end - start) throw invalid();
       if (chunk === "ANIM" || chunk === "ANMF") throw animated();
       if (chunk === "VP8X") {
-        if (length < 10) throw invalid();
+        if (length !== 10 || offset !== 12) throw invalid();
         if (bytes[start] & 2) throw animated();
         dimensions = result(
           "image/webp",
@@ -104,8 +106,8 @@ export function inspectImage(input) {
       if (chunk === "VP8 ") {
         if (length < 10 || ascii(start + 3, 3) !== "\x9d\x01\x2a")
           throw invalid();
-        hasPixels = true;
-        dimensions ??= result(
+        if (pixels) throw invalid();
+        pixels = result(
           "image/webp",
           "WebP",
           view.getUint16(start + 6, true) & 0x3fff,
@@ -114,9 +116,9 @@ export function inspectImage(input) {
       }
       if (chunk === "VP8L") {
         if (length < 5 || bytes[start] !== 0x2f) throw invalid();
-        hasPixels = true;
+        if (pixels) throw invalid();
         const bits = view.getUint32(start + 1, true);
-        dimensions ??= result(
+        pixels = result(
           "image/webp",
           "WebP",
           (bits & 0x3fff) + 1,
@@ -125,8 +127,9 @@ export function inspectImage(input) {
       }
       offset = start + length + (length % 2);
     }
-    if (!dimensions || !hasPixels) throw invalid();
-    return dimensions;
+    if (!pixels || (dimensions && (pixels.width !== dimensions.width
+        || pixels.height !== dimensions.height))) throw invalid();
+    return pixels;
   }
 
   if (bytes[0] === 0xff && bytes[1] === 0xd8) {
@@ -138,6 +141,7 @@ export function inspectImage(input) {
     while (offset + 3 < bytes.length) {
       if (bytes[offset] !== 0xff) throw invalid();
       while (offset < bytes.length && bytes[offset] === 0xff) offset++;
+      if (offset >= bytes.length) throw invalid();
       const marker = bytes[offset++];
       if (marker === 0xda || marker === 0xd9) break;
       if (marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) continue;
@@ -201,11 +205,16 @@ export function getSavings(original, converted) {
 }
 
 export function outputFilename(name) {
-  const stem =
-    name
-      .replace(/\.[^.]+$/, "")
-      .replace(/[<>:"/\\|?*\u0000-\u001f]/g, "_")
-      .replace(/[ .]+$/, "")
-      .slice(0, 110) || "image";
+  const cleaned = name.replace(/\.[^.]+$/, "")
+    .replace(/[<>:"/\\|?*\u0000-\u001f\u202a-\u202e\u2066-\u2069]/g, "_");
+  const encoder = new TextEncoder();
+  let stem = "", bytes = 0;
+  for (const char of cleaned) {
+    bytes += encoder.encode(char).length;
+    if (bytes > 240 || stem.length + char.length > 110) break;
+    stem += char;
+  }
+  stem = stem.replace(/[ .]+$/, "") || "image";
+  if (/^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)/i.test(stem)) stem = "_" + stem;
   return `${stem}.webp`;
 }
