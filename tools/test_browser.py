@@ -89,7 +89,7 @@ def test_site(browser, site, work, screenshots, stop_server):
                     overflow = page.evaluate("""() => {
                         const w = document.documentElement.clientWidth;
                         const boxes = document.querySelectorAll(
-                          '.header-inner, .hero-actions, #converter-tool, .export-limits, #download-result, .platform-card');
+                          '.header-inner, .hero-actions, #converter-tool, .export-limits, #download-result, .platform-card, .download-other a');
                         return [document.documentElement.scrollWidth - w, ...Array.from(boxes,
                           el => { const box = el.getBoundingClientRect(); return Math.max(-box.left, box.right - w); })];
                     }""")
@@ -103,6 +103,12 @@ def test_site(browser, site, work, screenshots, stop_server):
 
     assert not lab.is_visible()
     check_layout("empty")
+    if page.locator("#install-app").inner_text().strip() == "安装到手机 / 电脑":
+        page.locator("#install-app").click()
+        expect(page.locator("#install-dialog")).to_be_visible()
+        page.locator("#install-dialog .button-dark").click()
+        expect(page.locator("#install-dialog")).not_to_be_visible()
+    expect(page.locator(".download-other a[href$='-Web.zip']")).to_be_visible()
     invalid = {"name": "broken.jpg", "mimeType": "image/jpeg", "buffer": b"not an image"}
     with page.expect_file_chooser() as chooser:
         page.locator(".hero [data-select-image]").click()

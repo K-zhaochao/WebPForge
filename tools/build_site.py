@@ -20,9 +20,11 @@ import urllib.parse
 import urllib.request
 
 if __package__:
-    from .release_assets import REPOSITORY, release_from_directory, release_from_github, validate_release
+    from .release_assets import (CHECKSUMS, REPOSITORY, asset_names, download_url,
+                                 release_from_directory, release_from_github, validate_release)
 else:
-    from release_assets import REPOSITORY, release_from_directory, release_from_github, validate_release
+    from release_assets import (CHECKSUMS, REPOSITORY, asset_names, download_url,
+                                release_from_directory, release_from_github, validate_release)
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT / "site"
@@ -141,14 +143,16 @@ def main():
         "WORKER_URL": "./" + worker_filename,
         "RELEASE_TAG": release["tag"],
         "RELEASE_URL": release["url"],
-        "CHECKSUMS_URL": f"https://github.com/{REPOSITORY}/releases/download/{release['tag']}/SHA256SUMS.txt",
+        "CHECKSUMS_URL": download_url(release["tag"], CHECKSUMS),
         "WINDOWS_URL": release["windows"]["url"],
         "MACOS_URL": release["macos"]["url"],
         "WINDOWS_SIZE": f"{release['windows']['bytes'] / 1_000_000:.1f} MB",
         "MACOS_SIZE": f"{release['macos']['bytes'] / 1_000_000:.1f} MB",
         "INTEL_URL": release["intel"]["url"],
-        "INTEL_LABEL": "下载 Intel 版",
-        "WEB_URL": release.get("web", {}).get("url", release["url"]),
+        "INTEL_SIZE": f"{release['intel']['bytes'] / 1_000_000:.1f} MB",
+        # The URL is known before creating the web archive, even though its
+        # final byte size must be omitted from that archive's own release.json.
+        "WEB_URL": download_url(release["tag"], asset_names(release["tag"])["web"]),
     }
     html = (SOURCE / "index.html").read_text(encoding="utf-8")
     for key, value in values.items():

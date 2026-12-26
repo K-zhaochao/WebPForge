@@ -1696,31 +1696,34 @@ h2 {
 .download-other {
   grid-column: 1/-1;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: center;
-  gap: 7px;
-  flex-wrap: wrap;
-  color: var(--muted);
-  font-size: 10px;
+  gap: 4px 22px;
+  font-size: 12px;
   margin-top: 5px;
 }
 .download-other > a {
-  color: var(--muted);
+  color: var(--accent-text);
   display: inline-flex;
   align-items: center;
-  gap: 1px;
+  justify-content: center;
+  min-height: 36px;
+  gap: 5px;
+  font-weight: 600;
 }
 .download-other > a:hover {
   text-decoration: underline;
   text-underline-offset: 3px;
 }
 .download-other .icon {
-  width: 11px;
-  height: 11px;
+  width: 14px;
+  height: 14px;
 }
-.download-other > span {
-  margin: 0 3px;
+.download-other small {
   color: var(--muted);
+  font-weight: 400;
+  white-space: nowrap;
 }
 .faq-layout {
   display: grid;
@@ -3271,14 +3274,13 @@ h2 {
     width: 14px;
   }
   .download-other {
-    font-size: 9px;
-    gap: 6px;
-    line-height: 1.8;
-    margin-top: 9px;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 4px 8px;
+    margin-top: 8px;
   }
-  .download-other .icon {
-    width: 10px;
-    height: 10px;
+  .download-other > a {
+    min-height: 44px;
   }
   .faq-layout {
     grid-template-columns: 1fr;
@@ -3567,8 +3569,8 @@ h2 {
     width: 23px;
     height: 23px;
   }
-  .download-other {
-    font-size: 8px;
+  .download-other small {
+    display: none;
   }
   .footer-wordmark {
     font-size: 12.1vw;
@@ -3707,7 +3709,6 @@ html:lang(zh-CN) h1, html:lang(zh-CN) h2, html:lang(zh-CN) h3 { letter-spacing: 
 .platform-windows .release-tag { border-color: #68745b; }
 .alpha-type, .privacy-count { color: var(--accent-text); }
 .is-recommended { outline-color: var(--accent-text); }
-.download-other > a { color: var(--accent-text); }
 .download-copy > p:not(.eyebrow), .download-trust > span, .download-copy .eyebrow, .device-recommendation { color: var(--ink); opacity: .8; }
 .download-copy .eyebrow > span { color: var(--ink); opacity: .65; }
 .update-notice { background: var(--surface); color: var(--ink); border: 1px solid var(--line); }
@@ -3779,7 +3780,6 @@ html:lang(en) .feature h3 { line-height: 1.45; }
   .platform-card-bottom { font-size: 12px; flex-wrap: wrap; }
   .platform-card > p { font-size: 11px; }
   .download-options { gap: 16px; }
-  .download-other { font-size: 12px; }
 }
 @media (max-width: 420px) {
   .header-inner { width: calc(100% - 28px); }

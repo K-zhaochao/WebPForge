@@ -39,6 +39,10 @@ class SiteTests(unittest.TestCase):
         self.assertIn("connect-src 'self'", html)
         self.assertNotIn("unsafe-inline", html)
         self.assertNotIn("unsafe-eval", html)
+        release = json.loads((output / "release.json").read_text(encoding="utf-8"))
+        for platform in ("windows", "intel", "macos", "web"):
+            self.assertIn(f'href="{release[platform]["url"]}"', html)
+        self.assertIn(f'/releases/download/{release["tag"]}/SHA256SUMS.txt"', html)
         self.assertIn('rel="canonical" href="https://webp.royi.net/"', html)
         self.assertEqual((output / "CNAME").read_text().strip(), "webp.royi.net")
         self.assertIn("https://webp.royi.net/sitemap.xml", (output / "robots.txt").read_text())
@@ -91,6 +95,7 @@ class SiteTests(unittest.TestCase):
             self.assertIn("START-HERE.txt", archive.namelist())
             self.assertIn("manifest.webmanifest", archive.namelist())
             self.assertIn(b"releases/download/v1.1.0/", archive.read("index.html"))
+            self.assertIn(b"releases/download/v1.1.0/WebPForge-1.1.0-Web.zip", archive.read("index.html"))
         release = json.loads((directory / "release-manifest.json").read_text())
         self.assertEqual(release["tag"], "v1.1.0")
         self.assertEqual(release["intel"]["bytes"], len(b"test-package"))

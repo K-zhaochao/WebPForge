@@ -17,6 +17,10 @@ def asset_names(tag, *, include_web=True):
             for platform, suffix in PLATFORMS.items() if include_web or platform != "web"}
 
 
+def download_url(tag, name):
+    return f"{RELEASES}/download/{tag}/{name}"
+
+
 def validate_release(release, *, include_web=True):
     """Match an exact tag, filename and size for each public download."""
     tag = release.get("tag")
@@ -25,7 +29,7 @@ def validate_release(release, *, include_web=True):
         raise ValueError("Unexpected release URL")
     for platform, name in names.items():
         asset = release.get(platform)
-        if not isinstance(asset, dict) or asset.get("url") != f"{RELEASES}/download/{tag}/{name}":
+        if not isinstance(asset, dict) or asset.get("url") != download_url(tag, name):
             raise ValueError(f"Unexpected or missing {platform} asset URL")
         if type(asset.get("bytes")) is not int or asset["bytes"] <= 0:
             raise ValueError(f"Invalid {platform} asset size")
@@ -54,7 +58,7 @@ def release_from_directory(directory, tag, *, include_web=False):
         asset = Path(directory) / name
         if asset.is_symlink() or not asset.is_file():
             raise ValueError(f"Missing or unsafe release asset: {name}")
-        release[platform] = {"url": f"{RELEASES}/download/{tag}/{name}", "bytes": asset.stat().st_size}
+        release[platform] = {"url": download_url(tag, name), "bytes": asset.stat().st_size}
     validate_release(release, include_web=include_web)
     return release
 

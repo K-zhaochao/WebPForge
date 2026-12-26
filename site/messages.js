@@ -148,9 +148,7 @@ export const english = Object.freeze({
   "下载 Windows 版": "Download for Windows",
   "Apple Silicon · M 系列": "Apple Silicon · M series",
   "下载 macOS 版": "Download for macOS",
-  "使用 Intel Mac？": "Using an Intel Mac?",
-  "下载 Intel 版": "Download for Intel",
-  "查看 Intel 版本": "View Intel releases",
+  "网页 ZIP": "Web ZIP",
   "更新记录": "Release notes",
   "还有一点，": "A few things",
   "你可能想知道。": "worth knowing.",
@@ -248,7 +246,7 @@ export function translate(message, language = "zh-CN", values = {}) {
     result = english[key] ?? key;
     if (!Object.hasOwn(english, key)) {
       result = key.replace(/^(v[\w.+-]+) 已发布$/, "$1 is here")
-        .replace(/^下载 WebPForge (.+?) (Windows x64|macOS Apple Silicon) 版，ZIP (.+)$/, "Download WebPForge $1 for $2, ZIP $3");
+        .replace(/^下载 WebPForge (.+?) (Windows x64|macOS Apple Silicon|macOS Intel) 版，ZIP (.+)$/, "Download WebPForge $1 for $2, ZIP $3");
     }
   }
   return result.replace(/\{(\w+)\}/g, (token, key) => Object.hasOwn(values, key) ? String(values[key]) : token);

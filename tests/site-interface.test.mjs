@@ -40,6 +40,8 @@ test("rendered release versions and download labels remain localized across rele
   assert.equal(translate("v1.2.3 已发布", "en"), "v1.2.3 is here");
   assert.equal(translate("下载 WebPForge v1.2.3 macOS Apple Silicon 版，ZIP 14.8 MB", "en"),
     "Download WebPForge v1.2.3 for macOS Apple Silicon, ZIP 14.8 MB");
+  assert.equal(translate("下载 WebPForge v1.2.3 macOS Intel 版，ZIP 16.4 MB", "en"),
+    "Download WebPForge v1.2.3 for macOS Intel, ZIP 16.4 MB");
   assert.equal(translate("免费下载", "zh-CN"), "免费下载");
 });
 

@@ -675,23 +675,20 @@
                     <use href="#i-download" /></svg
                 ></span></div
             ></a>
-            <p class="download-other">
-              使用 Intel Mac？<a
-                href="@@INTEL_URL@@"
-                target="_blank"
-                rel="noopener noreferrer"
-                >@@INTEL_LABEL@@<svg aria-hidden="true" class="icon">
-                  <use href="#i-up-right" /></svg></a
-              ><span>·</span
-              ><a
-                href="@@RELEASE_URL@@"
-                target="_blank"
-                rel="noopener noreferrer"
-                >更新记录<svg aria-hidden="true" class="icon">
-                  <use href="#i-up-right" /></svg
-              ></a>
-              <span>·</span><a href="@@CHECKSUMS_URL@@">校验文件</a>
-            </p>
+            <div class="download-other">
+              <a href="@@INTEL_URL@@" aria-label="下载 WebPForge @@RELEASE_TAG@@ macOS Intel 版，ZIP @@INTEL_SIZE@@">
+                <svg aria-hidden="true" class="icon"><use href="#i-download" /></svg>
+                <span>Intel Mac</span><small class="mono">@@INTEL_SIZE@@</small>
+              </a>
+              <a href="@@WEB_URL@@">
+                <svg aria-hidden="true" class="icon"><use href="#i-download" /></svg>
+                <span>网页 ZIP</span>
+              </a>
+              <a href="@@CHECKSUMS_URL@@">校验文件</a>
+              <a href="@@RELEASE_URL@@" target="_blank" rel="noopener noreferrer">
+                更新记录<svg aria-hidden="true" class="icon"><use href="#i-up-right" /></svg>
+              </a>
+            </div>
           </div>
         </div>
       </section>
