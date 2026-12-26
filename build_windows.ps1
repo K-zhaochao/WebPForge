@@ -67,12 +67,12 @@ if ($LASTEXITCODE -ne 0) { Write-Host "[X] Dependency install failed" -Foregroun
 
 # ---------- 4. icon ----------
 Write-Host "[.] Generating icon ..."
-& $Vpy tools\make_icon.py assets | Out-Null
+& $Vpy -X utf8 tools\make_icon.py assets | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "Icon generation failed" }
 
 # ---------- 5. build ----------
 Write-Host "[.] Building (first run takes about 1-3 minutes) ..."
-if ($LASTEXITCODE -ne 0) { throw "Icon generation failed" }
-& $Vpy -m PyInstaller --clean --noconfirm --distpath "$PSScriptRoot\dist" --workpath "$PSScriptRoot\build" "$PSScriptRoot\build.spec"
+& $Vpy -X utf8 -m PyInstaller --clean --noconfirm --distpath "$PSScriptRoot\dist" --workpath "$PSScriptRoot\build" "$PSScriptRoot\build.spec"
 if ($LASTEXITCODE -ne 0) { Write-Host "[X] PyInstaller failed" -ForegroundColor Red; exit 1 }
 
 $Exe = Join-Path $PSScriptRoot "dist\$AppName.exe"
