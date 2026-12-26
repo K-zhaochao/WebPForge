@@ -6,6 +6,9 @@ on:
     paths:
       - 'site/**'
       - 'tools/build_site.py'
+      - 'tools/release_assets.py'
+      - 'tools/verify_release.py'
+      - 'tools/package_web.py'
       - 'tests/site-*.test.mjs'
       - 'tests/test_site.py'
       - '.github/workflows/pages.yml'
@@ -26,18 +29,20 @@ concurrency:
 jobs:
   build:
     if: github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    outputs:
+      worker: ${{ steps.site.outputs.worker }}
     permissions:
       contents: read
       pages: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           ref: main
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with:
           python-version: '3.13'
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
         with:
           node-version: '22'
       - name: Validate image handling
@@ -45,11 +50,14 @@ jobs:
       - name: Validate site deployment contract
         run: python -m unittest discover -s tests -p test_site.py -v
       - name: Build and validate site
-        run: python tools/build_site.py --refresh-release
+        id: site
+        run: |
+          python tools/build_site.py --refresh-release
+          echo "worker=$(basename _site/sw.*.js)" >> "$GITHUB_OUTPUT"
         env:
           GITHUB_TOKEN: ${{ github.token }}
-      - uses: actions/configure-pages@v5
-      - uses: actions/upload-pages-artifact@v3
+      - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d  # v6.0.0
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf  # v5.0.1
         with:
           path: _site
 
@@ -57,7 +65,7 @@ jobs:
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     needs: build
     permissions:
       pages: write
@@ -65,4 +73,21 @@ jobs:
     steps:
       - name: Deploy to GitHub Pages
         id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346  # v5.0.1
+
+      - name: Check the public site after Pages deployment
+        env:
+          WORKER: ${{ needs.build.outputs.worker }}
+        run: |
+          set -euo pipefail
+          for attempt in 1 2 3; do
+            if curl -fsSL --connect-timeout 5 --max-time 15 https://webp.royi.net/ -o homepage.html &&
+              grep -Fq "./$WORKER" homepage.html &&
+              curl -fsSL --connect-timeout 5 --max-time 15 "https://webp.royi.net/$WORKER" -o worker.js &&
+              grep -Fq "const PRECACHE" worker.js; then
+              echo "Public homepage and $WORKER confirmed."
+              exit 0
+            fi
+            if [[ "$attempt" != 3 ]]; then sleep 10; fi
+          done
+          echo "::warning::Pages deployed. The public domain did not return the expected homepage and $WORKER yet."
