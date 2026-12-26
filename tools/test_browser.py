@@ -46,9 +46,13 @@ def test_site(browser, site, work, screenshots, stop_server):
     page = context.new_page()
     page.set_default_timeout(15000)
     page.on("pageerror", lambda error: errors.append(str(error)))
+    page.on("console", lambda msg: errors.append(msg.text) if msg.text.startswith("CSP blocked ") else None)
+    page.add_init_script("""addEventListener("securitypolicyviolation", event => {
+        console.error("CSP blocked " + event.violatedDirective + " " + event.blockedURI);
+    });""")
     context.on("request", lambda request: requests.append((request.method, request.url)))
     page.goto(site)
-    page.wait_for_function("navigator.serviceWorker.controller !== null")
+    expect(page.locator("#offline-status")).to_contain_text("离线资源已就绪", timeout=15000)
     page.evaluate("document.fonts.ready")
     link = page.locator("#download-result")
     upload = page.locator("#file-input")
@@ -161,7 +165,7 @@ def test_site(browser, site, work, screenshots, stop_server):
     upload.set_input_files(rotated)
     assert download((80, 120)).is_file()
     page.locator('[data-sample="forest"]').click()
-    page.wait_for_function("document.querySelector('#current-source-name').textContent === 'forest.jpg'")
+    expect(page.locator("#current-source-name")).to_have_text("forest.jpg")
     target.fill("50")
     reset.click()
     assert not lab.is_visible()

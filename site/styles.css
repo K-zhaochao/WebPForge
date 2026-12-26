@@ -818,6 +818,7 @@ h2 {
   min-width: 0;
 }
 .comparison {
+  --compare: 50%;
   position: relative;
   aspect-ratio: 4/3;
   border-radius: 9px;

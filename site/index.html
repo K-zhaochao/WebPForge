@@ -2,6 +2,11 @@
 <html lang="zh-CN">
   <head>
     <meta charset="UTF-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; base-uri 'none'; object-src 'none'; form-action 'none'; connect-src 'self'; img-src 'self' blob: data:; worker-src 'self'"
+    />
+    <meta name="referrer" content="no-referrer" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="theme-color" content="#f5f5ef" />
     <script src="preferences.js"></script>
@@ -48,6 +53,8 @@
     <link rel="modulepreload" href="interface.js" />
     <link rel="modulepreload" href="messages.js" />
     <link rel="modulepreload" href="image-codec.js" />
+    <link rel="modulepreload" href="export-settings.js" />
+    <link rel="modulepreload" href="image-input.js" />
     <script type="module" src="app.js"></script>
   </head>
   <body id="top">
@@ -348,7 +355,7 @@
             </div>
             <div class="lab-grid">
               <div class="lab-visual">
-                <div class="comparison" id="comparison" style="--compare: 50%">
+                <div class="comparison" id="comparison">
                   <img
                     id="before-image"
                     alt="原图"

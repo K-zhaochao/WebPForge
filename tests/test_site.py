@@ -35,6 +35,10 @@ class SiteTests(unittest.TestCase):
         self.run_tool("build_site.py")
         output = self.root / "_site"
         html = (output / "index.html").read_text(encoding="utf-8")
+        self.assertLess(html.index('http-equiv="Content-Security-Policy"'), html.index("<script"))
+        self.assertIn("connect-src 'self'", html)
+        self.assertNotIn("unsafe-inline", html)
+        self.assertNotIn("unsafe-eval", html)
         self.assertIn('rel="canonical" href="https://webp.royi.net/"', html)
         self.assertEqual((output / "CNAME").read_text().strip(), "webp.royi.net")
         self.assertIn("https://webp.royi.net/sitemap.xml", (output / "robots.txt").read_text())
