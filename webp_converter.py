@@ -30,7 +30,9 @@ import traceback
 import time
 import json
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
+from contextlib import closing
 from dataclasses import dataclass, field
+from itertools import chain
 from pathlib import Path
 
 # ----------------------------------------------------------------------------
@@ -39,7 +41,7 @@ from pathlib import Path
 
 APP_NAME = "WebPForge"
 APP_TITLE = f"{APP_NAME} · 批量图片格式转换"
-APP_VERSION = "1.1.1"
+APP_VERSION = "1.2.0"
 REPO_URL = "https://github.com/K-zhaochao/WebPForge"
 
 
@@ -105,7 +107,7 @@ _RESERVED: set[str] = set()
 def _key(path: Path) -> str:
     try:
         return os.path.normcase(str(path.resolve()))
-    except OSError:
+    except (OSError, RuntimeError):  # Older pathlib raises RuntimeError for symlink loops.
         return os.path.normcase(os.path.abspath(str(path)))
 
 
@@ -117,28 +119,31 @@ def _output_key(path: Path) -> str:
 
 def reserve_unique_path(path: Path, overwrite: bool = False,
                         protected: set[str] | None = None,
-                        owner: set[str] | None = None) -> Path:
+                        owner: set[str] | None = None,
+                        next_suffix: dict[Path, int] | None = None) -> Path:
     """在并发环境下为 path 分配一个唯一的输出文件名。
 
     默认 name.webp -> name(1).webp -> name(2).webp；覆盖仅允许原始目标名。
     """
     with _NAME_LOCK:
         stem, suffix, parent = path.stem, path.suffix, path.parent
-        cand = path
-        i = 0
-        while True:
+        # 一个批次内已用过的序号无需重复探测。仍检查每个新候选名，
+        # 因为 foo(1).png 等其他源文件及外部程序也可能占用它。
+        i = next_suffix.get(path, 0) if next_suffix is not None else 0
+        while i <= 100000:
+            cand = path if i == 0 else parent / f"{stem}({i}){suffix}"
             k = _output_key(cand)
-            can_replace = overwrite and i == 0 and not cand.is_dir()
+            can_replace = overwrite and i == 0 and not cand.is_symlink() and cand.is_file()
             if (k not in _RESERVED and k not in (protected or ())
                     and (can_replace or not os.path.lexists(cand))):
                 _RESERVED.add(k)
                 if owner is not None:
                     owner.add(k)
+                if next_suffix is not None:
+                    next_suffix[path] = i + 1
                 return cand
             i += 1
-            if i > 100000:
-                raise OSError(f"无法为 {path} 找到可用的文件名")
-            cand = parent / f"{stem}({i}){suffix}"
+        raise OSError(f"无法为 {path} 找到可用的文件名")
 
 
 def release_reserved_path(path: Path) -> None:
@@ -153,15 +158,17 @@ class _OutputPaths:
     def __init__(self, sources):
         self.protected = {_output_key(src) for src in sources}
         self.keys: set[str] = set()
+        self.next_suffix: dict[Path, int] = {}
 
     def reserve(self, path: Path, overwrite: bool) -> Path:
-        return reserve_unique_path(path, overwrite, self.protected, self.keys)
+        return reserve_unique_path(path, overwrite, self.protected, self.keys, self.next_suffix)
 
     def close(self) -> None:
         # 用预留时的 key：替换符号链接后 resolve() 的结果可能已经改变。
         with _NAME_LOCK:
             _RESERVED.difference_update(self.keys)
             self.keys.clear()
+            self.next_suffix.clear()
 
 
 def _publish_without_overwrite(tmp: Path, dst: Path) -> None:
@@ -209,6 +216,8 @@ class Options:
     also_smaller_only: bool = False  # 仅当结果更小才写盘
     workers: int = 0               # 线程数, 0 = 自动
     recursive: bool = True
+    strip_metadata: bool = False   # 删除 EXIF / XMP，保留 ICC 色彩配置
+    webp_method: int = 6          # libwebp 压缩耗时，0 最快，6 最慢
 
 
 @dataclass
@@ -259,6 +268,8 @@ def validate_options(opts: Options) -> None:
         raise ValueError("最长边必须为非负整数，0 表示不缩放")
     if opts.workers < 0:
         raise ValueError("线程数必须为非负整数，0 表示自动")
+    if not 0 <= opts.webp_method <= 6:
+        raise ValueError("WebP 编码方法必须在 0–6 之间")
     if opts.lossless and opts.out_fmt not in ("webp", "png"):
         raise ValueError("无损模式仅支持 WebP 和 PNG，请更换格式或关闭无损模式")
     Image, _ = _pil()
@@ -279,7 +290,14 @@ def resolve_target_dir(item: Item, opts: Options, out_root: Path | None) -> Path
         relative = Path(item.rel)
         if relative.is_absolute() or relative.drive or ".." in relative.parts:
             raise ValueError("子文件夹路径必须位于输出目录内")
-        return out_root / relative
+        target = out_root / relative
+        # Prevent a pre-existing directory symlink/junction from redirecting
+        # outputs outside the explicitly selected root.
+        try:
+            target.resolve().relative_to(out_root.resolve())
+        except ValueError as exc:
+            raise ValueError("子文件夹路径必须位于输出目录内") from exc
+        return target
     return out_root
 
 
@@ -300,20 +318,34 @@ def _cancel_item(item: Item) -> Item:
     return item
 
 
-def _prepare_image(im, opts: Options, Image, ImageOps):
+def _prepare_image(im, opts: Options, Image, ImageOps, *, single_frame=False):
     """统一处理方向、缩放和透明度，供单帧和动画使用。"""
-    image = ImageOps.exif_transpose(im)
+    im.load()
+    # ImageOps.exif_transpose copies even unrotated images. A single frame can
+    # own the decoder's buffer, but frames from a shared iterator must be copied.
+    orientation = im.getexif().get(0x0112)
+    image = im if single_frame and orientation in (None, 1) else ImageOps.exif_transpose(im)
     try:
+        # tRNS 透明色必须在缩放、量化之前展开，否则插值会改变色键，
+        # 部分编码器还会直接忽略 RGB/L 图片上的 transparency 字段。
+        if "transparency" in image.info or (image.mode == "P" and opts.max_edge):
+            converted = image.convert("RGBA" if "transparency" in image.info else "RGB")
+            converted.info.pop("transparency", None)
+            image.close()
+            image = converted
         if opts.max_edge:
             image.thumbnail((opts.max_edge, opts.max_edge), Image.LANCZOS)
-        has_alpha = image.mode in ("RGBA", "LA", "PA") or "transparency" in image.info
+        has_alpha = image.mode in ("RGBA", "LA", "PA")
         if (opts.flatten or opts.out_fmt == "jpeg") and has_alpha:
             metadata = dict(image.info)
             metadata.pop("transparency", None)
-            with image.convert("RGBA") as rgba:
+            if image.mode != "RGBA":
+                rgba = image.convert("RGBA")
+                image.close()
+                image = rgba
+            with image.getchannel("A") as alpha:
                 canvas = Image.new("RGB", image.size, _flatten_color(Image, opts.bg))
-                with rgba.getchannel("A") as alpha:
-                    canvas.paste(rgba, mask=alpha)
+                canvas.paste(image, mask=alpha)
                 canvas.info.update(metadata)
             image.close()
             image = canvas
@@ -325,10 +357,33 @@ def _prepare_image(im, opts: Options, Image, ImageOps):
             converted = image.convert("RGBA" if has_alpha and not opts.flatten else "RGB")
             image.close()
             image = converted
+        if opts.strip_metadata:
+            # Some Pillow encoders inherit fields even when save() omits them.
+            for key in ("exif", "xmp", "XML:com.adobe.xmp", "Raw profile type exif"):
+                image.info.pop(key, None)
         return image
     except Exception:
         image.close()
         raise
+
+
+def _quantize_png(image, quality, Image):
+    """量化颜色，但调色板合并不同透明度时保留原始 RGBA。"""
+    colors = 256 if quality >= 75 else max(8, int(256 * quality / 100))
+    if image.mode != "RGBA":
+        return image.quantize(colors=colors, method=Image.MEDIANCUT)
+
+    from PIL import ImageChops
+    quantized = image.quantize(colors=colors, method=Image.FASTOCTREE)
+    # Compare just the alpha planes, without allocating a full RGBA copy.
+    alpha = quantized.getpalette("RGBA")[3::4]
+    alpha.extend([0] * (256 - len(alpha)))
+    with image.getchannel("A") as original, quantized.point(alpha, "L") as encoded, \
+            ImageChops.difference(original, encoded) as delta:
+        if delta.getbbox():
+            quantized.close()
+            return image
+    return quantized
 
 
 def convert_one(item: Item, opts: Options, out_root: Path | None, *,
@@ -350,18 +405,27 @@ def convert_one(item: Item, opts: Options, out_root: Path | None, *,
         target_dir.mkdir(parents=True, exist_ok=True)
         target = target_dir / (item.src.stem + opts.out_ext)
 
-        with Image.open(item.src) as im:
-            im.load()
+        # A static image may release its decoder early after a mode change.
+        # close() is idempotent, unlike Image.__exit__ on Pillow 10.
+        with closing(Image.open(item.src)) as im:
+            # JPEG 可以在解码时降采样。先缩略再按 EXIF 转向，最长边限制
+            # 对宽高互换仍然成立，也避免创建两份全尺寸的像素缓冲区。
+            if im.format == "JPEG" and opts.max_edge:
+                im.thumbnail((opts.max_edge, opts.max_edge), Image.LANCZOS)
+            _check_cancelled(should_stop)
             n_frames = int(getattr(im, "n_frames", 1) or 1)
-            animated = n_frames > 1 and opts.out_fmt == "webp"
+            # APNG 的独立封面不属于动画时间线。
+            first_index = int(opts.out_fmt == "webp" and n_frames > 1
+                              and im.format == "PNG" and bool(im.info.get("default_image")))
+            animated = n_frames - first_index > 1 and opts.out_fmt == "webp"
             # GIF 没有循环扩展时只播放一次；不能默认为无限循环。
             loop = int(im.info.get("loop", 1))
             durations = []
-            for index in range(n_frames if animated else 1):
+            for index in range(first_index, n_frames if animated else first_index + 1):
                 _check_cancelled(should_stop)
                 im.seek(index)
-                frames.append(_prepare_image(im, opts, Image, ImageOps))
-                durations.append(max(0, int(im.info.get("duration", 100))))
+                frames.append(_prepare_image(im, opts, Image, ImageOps, single_frame=n_frames == 1))
+                durations.append(max(0, round(im.info.get("duration", 100))))
 
             first = frames[0]
             kwargs = {}
@@ -370,7 +434,7 @@ def convert_one(item: Item, opts: Options, out_root: Path | None, *,
                     kwargs[metadata] = first.info[metadata]
             if opts.out_fmt == "webp":
                 kwargs.update(lossless=opts.lossless, quality=opts.quality,
-                              method=6, exact=opts.lossless)
+                              method=opts.webp_method, exact=opts.lossless)
                 if animated:
                     kwargs.update(save_all=True, append_images=frames[1:],
                                   duration=durations, loop=loop)
@@ -380,21 +444,20 @@ def convert_one(item: Item, opts: Options, out_root: Path | None, *,
             elif opts.out_fmt == "png":
                 kwargs["optimize"] = True
                 if not opts.lossless and opts.quality < 100 and first.mode in ("RGB", "RGBA", "L", "LA"):
-                    colors = 256 if opts.quality >= 75 else max(8, int(256 * opts.quality / 100))
                     if first.mode == "LA":
                         converted = first.convert("RGBA")
                         first.close()
                         first = frames[0] = converted
-                    method = Image.FASTOCTREE if first.mode == "RGBA" else Image.MEDIANCUT
-                    quantized = first.quantize(colors=colors, method=method)
-                    first.close()
-                    first = frames[0] = quantized
+                    quantized = _quantize_png(first, opts.quality, Image)
+                    if quantized is not first:
+                        first.close()
+                        first = frames[0] = quantized
             elif opts.out_fmt == "avif":
                 # 每个转换任务只使用一个 AVIF 编码线程，避免批量时嵌套并发。
                 kwargs.update(quality=opts.quality, max_threads=1)
 
             _check_cancelled(should_stop)
-            fd, name = tempfile.mkstemp(prefix=".wc_tmp_", suffix=opts.out_ext,
+            fd, name = tempfile.mkstemp(prefix=".wc_tmp_", suffix=".tmp",
                                        dir=str(target_dir))
             os.close(fd)
             tmp_dst = Path(name)
@@ -416,7 +479,7 @@ def convert_one(item: Item, opts: Options, out_root: Path | None, *,
         item.message = f"{human_size(item.src_size)} → {human_size(new_size)}{ratio}"
         if animated:
             item.message += f" · 动画 {len(frames)} 帧"
-        elif n_frames > 1:
+        elif n_frames > 1 and opts.out_fmt != "webp":
             item.message += " · 当前输出格式仅保留首帧"
         return item
     except _ConversionCancelled:
@@ -464,7 +527,8 @@ def collect_files(inputs: list[Path], recursive: bool = True, *,
                 if should_stop and should_stop():
                     break
                 base = Path(directory)
-                subdirs[:] = sorted(d for d in subdirs if recursive and _key(base / d) not in excluded)
+                subdirs[:] = sorted(d for d in subdirs if recursive and
+                                    (not excluded or _key(base / d) not in excluded))
                 rel = str(base.relative_to(p))
                 for name in sorted(filenames):
                     if should_stop and should_stop():
@@ -477,12 +541,19 @@ def collect_files(inputs: list[Path], recursive: bool = True, *,
         elif not p.exists():
             # 允许通配符
             import glob as _glob
+            anchor = p
+            while _glob.has_magic(str(anchor)) and anchor != anchor.parent:
+                anchor = anchor.parent
             for g in _glob.iglob(str(raw), recursive=recursive):
                 if should_stop and should_stop():
                     break
                 gp = Path(g)
                 if gp.is_file() and is_image_file(gp):
-                    add(gp, "")
+                    rel = gp.parent.relative_to(anchor)
+                    if excluded and any(_key(gp.parents[i]) in excluded
+                                        for i in range(len(rel.parts))):
+                        continue
+                    add(gp, "" if rel == Path(".") else str(rel))
     return items
 
 
@@ -508,7 +579,7 @@ def load_preview(path: Path, bounds=(1000, 1000)):
 
 
 def run_batch(items: list[Item], opts: Options, out_root: Path | None,
-              progress=None, should_stop=None) -> Result:
+              progress=None, should_stop=None, *, protected_paths=()) -> Result:
     """按完成顺序报告结果，同时在途任务不超过线程数；取消后不再提交新任务。"""
     validate_options(opts)
     res = Result()
@@ -520,7 +591,7 @@ def run_batch(items: list[Item], opts: Options, out_root: Path | None,
     done = 0
     next_index = 0
     t0 = time.monotonic()
-    paths = _OutputPaths(it.src for it in items)
+    paths = _OutputPaths(chain((it.src for it in items), protected_paths))
 
     def stopped():
         return bool(should_stop and should_stop())
@@ -1136,6 +1207,10 @@ def launch_gui() -> int:
             todo = list(items)
         for item in todo:
             item.status, item.message, item.dst, item.dst_size = "等待", "", "", 0
+        # 重试/继续只提交子集，也要保护队列中其余原图及已完成的同名输出。
+        queued = {id(it) for it in todo}
+        protected = [it.src for it in items if id(it) not in queued]
+        protected.extend(Path(it.dst) for it in items if it.dst)
         refresh_list()
 
         running["flag"] = True
@@ -1151,7 +1226,7 @@ def launch_gui() -> int:
                     if item.status != "已取消":
                         ui_q.put(("row", item, done, total))
                 res = run_batch(todo, opts, out_root, progress=prog,
-                                should_stop=stop_event.is_set)
+                                should_stop=stop_event.is_set, protected_paths=protected)
                 ui_q.put(("done", res, len(todo)))
             except Exception:
                 ui_q.put(("error", traceback.format_exc()))
@@ -1455,6 +1530,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--flatten", action="store_true", help="透明区域填充背景色")
     p.add_argument("--bg", default="#ffffff", help="填充背景色(默认 #ffffff)")
     p.add_argument("--max-edge", type=int, default=0, help="限制最长边像素(0=不缩放)")
+    p.add_argument("--strip-metadata", action="store_true",
+                   help="移除 EXIF、GPS 和 XMP 信息，保留 ICC 色彩配置")
+    p.add_argument("--webp-method", type=int, default=6, metavar="0-6",
+                   help="WebP 编码方法，0 最快，6 更注重压缩率（默认 6）")
     p.add_argument("--smaller-only", action="store_true", help="仅当结果更小才写入")
     p.add_argument("--no-recursive", action="store_true", help="不递归子文件夹")
     p.add_argument("-j", "--workers", type=int, default=0, help="并发线程数(默认自动)")
@@ -1488,6 +1567,8 @@ def run_cli(argv: list[str]) -> int:
         flatten=args.flatten,
         bg=args.bg,
         max_edge=args.max_edge,
+        strip_metadata=args.strip_metadata,
+        webp_method=args.webp_method,
         also_smaller_only=args.smaller_only,
         workers=args.workers,
         recursive=not args.no_recursive,

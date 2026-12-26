@@ -111,6 +111,51 @@ class ConversionTests(unittest.TestCase):
         wc.run_batch([item], wc.Options(), self.out)
         self.assertEqual(Path(item.dst), first)
 
+    def test_collisions_use_linear_probes_and_respect_other_stems(self):
+        self.out.mkdir()
+        target = self.out / "image.webp"
+        target.touch()
+        (self.out / "image(3).webp").touch()
+        paths = wc._OutputPaths([self.out / "image(2).webp"])
+        self.addCleanup(paths.close)
+        paths.reserve(self.out / "image(4).webp", False)
+        with patch.object(wc, "_output_key", wraps=wc._output_key) as key:
+            names = [paths.reserve(target, False).name for _ in range(500)]
+        self.assertEqual(names[:2], ["image(1).webp", "image(5).webp"])
+        self.assertEqual(len(set(names)), 500)
+        self.assertLessEqual(key.call_count, 1010)
+
+    def test_resuming_protects_queued_sources_and_previous_outputs(self):
+        source = self.picture("image.png")
+        existing = self.picture("输出/image.webp", color="green")
+        previous = self.picture("输出/image(1).webp", color="blue")
+        originals = {path: path.read_bytes() for path in (existing, previous)}
+        item = wc.Item(source)
+        result = wc.run_batch([item], wc.Options(overwrite=True), self.out,
+                              protected_paths=originals)
+        self.assertEqual(result.ok, 1, result.errors)
+        self.assertEqual(Path(item.dst).name, "image(2).webp")
+        for path, data in originals.items():
+            self.assertEqual(path.read_bytes(), data)
+
+    @unittest.skipIf(os.name == "nt", "Windows symlink privilege varies")
+    def test_output_links_do_not_redirect_or_replace_files(self):
+        src = self.picture("image.png")
+        outside = self.picture("outside/keep.webp")
+        original = outside.read_bytes()
+        self.out.mkdir()
+        link = self.out / "image.webp"
+        link.symlink_to(outside)
+        result = self.convert(src, overwrite=True)
+        self.assert_valid(result)
+        self.assertTrue(link.is_symlink())
+        self.assertEqual(outside.read_bytes(), original)
+        (self.out / "nested").symlink_to(outside.parent, target_is_directory=True)
+        item = wc.Item(src, rel="nested/subfolder")
+        wc.convert_one(item, wc.Options(keep_structure=True, overwrite=True), self.out)
+        self.assertEqual(item.status, "失败")
+        self.assertFalse((outside.parent / "subfolder").exists())
+
     def test_directory_failure_does_not_abort_other_items(self):
         bad = self.picture("blocked/bad.png")
         good = self.picture("good.png")
@@ -197,6 +242,16 @@ class ConversionTests(unittest.TestCase):
         self.picture()
         self.assertEqual(wc.collect_files([self.root], should_stop=lambda: True), [])
 
+    def test_recursive_glob_ignores_nested_output_and_keeps_subfolders(self):
+        album = self.root / "album"
+        source = self.picture("album/day/photo.png")
+        previous = self.picture("album/out/day/old.png")
+        out = album / "out"
+        items = wc.collect_files([album / "**" / "*.png"], exclude_dirs=[out])
+        self.assertEqual([(it.src, it.rel) for it in items], [(source, "day")])
+        explicit = wc.collect_files([out / "**" / "*.png"], exclude_dirs=[out])
+        self.assertEqual([it.src for it in explicit], [previous])
+
     def test_preview_respects_exif_and_bounds(self):
         src = self.root / "rotated.jpg"
         with Image.new("RGB", (400, 200), "green") as im:
@@ -247,6 +302,68 @@ class ConversionTests(unittest.TestCase):
             self.assertEqual(im.mode, "P")
             self.assertEqual(im.convert("RGBA").getpixel((0, 0))[3], 120)
 
+    def test_color_key_transparency_is_expanded_before_scaling_and_quantizing(self):
+        Image.init()
+        for mode, color in [("L", 50), ("RGB", (110, 40, 15))]:
+            src = self.root / f"transparent-{mode}.png"
+            with Image.new(mode, (80, 40), color) as im:
+                im.paste("white" if mode == "RGB" else 255, (40, 0, 80, 40))
+                im.save(src, transparency=color)
+            for fmt in ("webp", "png", "avif"):
+                if fmt.upper() not in Image.SAVE:
+                    continue
+                with self.subTest(mode=mode, fmt=fmt):
+                    result = self.convert(src, out_fmt=fmt, out_ext="." + fmt, max_edge=20)
+                    self.assert_valid(result, fmt.upper())
+                    with Image.open(result.dst) as im, im.convert("RGBA") as rgba:
+                        self.assertEqual(rgba.getpixel((0, 0))[3], 0)
+                        self.assertEqual(rgba.getpixel((19, 0))[3], 255)
+
+    def test_metadata_removal_happens_after_orientation_and_preserves_color(self):
+        from PIL import ImageCms
+        Image.init()
+        profile = ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB")).tobytes()
+        src = self.root / "photo.jpg"
+        with Image.new("RGB", (1200, 600), "purple") as im:
+            exif = im.getexif()
+            exif[0x0112] = 6
+            exif[0x010E] = "private"
+            im.save(src, exif=exif, icc_profile=profile)
+        original = src.read_bytes()
+        for fmt, ext in wc.OUT_FORMATS.values():
+            if fmt.upper() not in Image.SAVE:
+                continue
+            with self.subTest(fmt=fmt), contextlib.redirect_stdout(io.StringIO()) as stdout:
+                rc = wc.run_cli(["-i", str(src), "-o", str(self.out), "-f", fmt,
+                                 "--max-edge", "120", "--strip-metadata", "--json"])
+                report = json.loads(stdout.getvalue())
+                self.assertEqual(rc, 0, report)
+                with Image.open(report["items"][0]["output"]) as output:
+                    output.load()
+                    self.assertEqual(output.size, (60, 120))
+                    self.assertFalse(output.getexif())
+                    self.assertNotIn("xmp", output.info)
+                    self.assertEqual(output.info["icc_profile"], profile)
+        self.assertEqual(src.read_bytes(), original)
+
+    def test_png_low_quality_preserves_the_full_alpha_gradient(self):
+        src = self.root / "alpha.png"
+        with Image.new("RGBA", (256, 1)) as im:
+            im.putdata([(90, x, 75, x) for x in range(256)])
+            im.save(src)
+        result = self.convert(src, out_fmt="png", out_ext=".png", quality=1)
+        self.assert_valid(result, "PNG")
+        with Image.open(result.dst) as im, im.convert("RGBA") as rgba:
+            self.assertEqual(rgba.getchannel("A").tobytes(), bytes(range(256)))
+
+    def test_webp_method_reaches_encoder(self):
+        src = self.picture()
+        save = Image.Image.save
+        with patch.object(Image.Image, "save", autospec=True, side_effect=save) as encode:
+            result = self.convert(src, webp_method=2)
+        self.assert_valid(result)
+        self.assertEqual(encode.call_args.kwargs["method"], 2)
+
     def test_exif_rotation_and_resize_are_applied_once(self):
         src = self.root / "rotated.jpg"
         with Image.new("RGB", (80, 40), "green") as im:
@@ -284,6 +401,23 @@ class ConversionTests(unittest.TestCase):
                         im.load()
                         durations.append(im.info["duration"])
                     self.assertEqual(durations, [10, 30, 70])
+
+    def test_apng_cover_is_not_an_extra_animation_frame(self):
+        src = self.root / "cover.png"
+        with Image.new("RGBA", (16, 16), "red") as cover, \
+                Image.new("RGBA", (16, 16), "green") as first, \
+                Image.new("RGBA", (16, 16), "blue") as second:
+            cover.save(src, save_all=True, default_image=True,
+                       append_images=[first, second], duration=[40, 120], loop=3)
+        result = self.convert(src, lossless=True)
+        self.assert_valid(result)
+        with Image.open(result.dst) as im:
+            self.assertEqual((im.n_frames, im.info["loop"]), (2, 3))
+            for i, duration in enumerate((40, 120)):
+                im.seek(i)
+                im.load()
+                self.assertEqual(im.info["duration"], duration)
+                self.assertEqual(im.getpixel((0, 0))[0], 0)
 
     def test_cancellation_before_publish_leaves_no_partial_file(self):
         src = self.picture()
@@ -357,6 +491,7 @@ class ConversionTests(unittest.TestCase):
     def test_invalid_cli_options_do_not_create_outputs(self):
         src = self.picture()
         for flags in (["-q", "101"], ["--max-edge", "-1"], ["-j", "-1"],
+                      ["--webp-method", "-1"], ["--webp-method", "7"],
                       ["--bg", "bad color"], ["-f", "jpeg", "--lossless"],
                       ["-f", "avif", "--lossless"]):
             with self.subTest(flags=flags), contextlib.redirect_stderr(io.StringIO()):
